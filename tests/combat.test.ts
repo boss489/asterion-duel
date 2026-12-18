@@ -1,0 +1,63 @@
+import assert from 'node:assert/strict';
+import {test} from 'node:test';
+import {Scene,Vector3} from 'three';
+import RAPIER from '@dimforge/rapier3d-compat';
+import {loadRig} from './rig-fixture.ts';
+import {Fighter} from '../src/fighter.ts';
+import {resolveStrike} from '../src/combat.ts';
+import {constrainCamera} from '../src/camera.ts';
+import {ATTACKS} from '../src/collision.ts';
+await RAPIER.init();const gltf=await loadRig();
+
+function duel(){const scene=new Scene(),world=new RAPIER.World({x:0,y:-20,z:0}),a=new Fighter(gltf,false,scene),b=new Fighter(gltf,true,scene);a.reset(0,0,0);b.reset(0,1.65,Math.PI);a.opponent=b;b.opponent=a;return {a,b,world};}
+test('real rig collision damages once per attack, never by proximity',()=>{
+  const {a,b,world}=duel();a.attack();let hits=0;
+  for(let i=0;i<110;i++){a.tick(1/120);b.tick(1/120);a.pose(1/120);b.pose(1/120);if(resolveStrike(a,b,world)?.kind==='hit')hits++;}
+  assert.equal(hits,1);assert.equal(b.hp,100-ATTACKS[0].damage);world.free();
+});
+test('all three forward attacks are physically blocked without health damage',()=>{
+  for(let combo=0;combo<3;combo++){
+    const {a,b,world}=duel();a.beginAttack(combo);b.guard(true);b.guardTime=1;let blocked=false;
+    for(let i=0;i<120;i++){a.tick(1/120);b.tick(1/120);a.pose(1/120);b.pose(1/120);if(resolveStrike(a,b,world)?.kind==='block')blocked=true;}
+    assert.ok(blocked,'combo '+combo);assert.equal(b.hp,100);world.free();
+  }
+});
+test('late guard causes parry and stagger, not body damage',()=>{
+  const {a,b,world}=duel();a.attack();let parried=false;
+  for(let i=0;i<100;i++){a.tick(1/120);b.tick(1/120);if(i===32)b.guard(true);a.pose(1/120);b.pose(1/120);const hit=resolveStrike(a,b,world);if(hit?.kind==='parry'){parried=true;assert.equal(a.state,'stagger');}}
+  assert.ok(parried);assert.equal(b.hp,100);world.free();
+});
+test('empty stamina breaks a held guard and cannot produce a free parry',()=>{
+  const {a,b,world}=duel();a.attack();b.guard(true);b.guardTime=1;let broken=false;
+  for(let i=0;i<100;i++){a.tick(1/120);b.tick(1/120);b.stamina=1;a.pose(1/120);b.pose(1/120);const hit=resolveStrike(a,b,world);if(hit?.guardBroken){broken=true;assert.equal(b.state,'stagger');}}
+  assert.ok(broken);world.free();
+});
+test('a static wall intercepts the blade before a target behind it',()=>{
+  const {a,b,world}=duel();world.createCollider(RAPIER.ColliderDesc.cuboid(3,2,.12).setTranslation(0,1,.9));world.step();a.attack();let wall=false;
+  for(let i=0;i<100;i++){a.tick(1/120);b.tick(1/120);a.pose(1/120);b.pose(1/120);if(resolveStrike(a,b,world)?.kind==='wall')wall=true;}
+  assert.ok(wall);assert.equal(b.hp,100);world.free();
+});
+test('camera sphere is clipped at walls with room for its near plane',()=>{
+  const world=new RAPIER.World({x:0,y:0,z:0});world.createCollider(RAPIER.ColliderDesc.cuboid(5,5,.2).setTranslation(0,2,3));world.step();
+  const target=new Vector3(0,1.4,0),position=new Vector3(0,2,5);assert.equal(constrainCamera(world,target,position),true);assert.ok(position.z<2.58);assert.ok(position.z>2);
+  const clear=new Vector3(0,2,-5);assert.equal(constrainCamera(world,target,clear),false);assert.equal(clear.z,-5);world.free();
+});
+test('Rapier movement slides along a wall, lands, and cannot cross the room boundary',()=>{
+  const world=new RAPIER.World({x:0,y:-20,z:0});world.timestep=1/120;
+  world.createCollider(RAPIER.ColliderDesc.cuboid(15,.3,15).setTranslation(0,-.3,0));world.createCollider(RAPIER.ColliderDesc.cuboid(.3,6,15).setTranslation(15.3,6,0));
+  const body=world.createRigidBody(RAPIER.RigidBodyDesc.kinematicPositionBased().setTranslation(14,2,0));const collider=world.createCollider(RAPIER.ColliderDesc.capsule(.57,.32),body),controller=world.createCharacterController(.025);controller.enableSnapToGround(.2);world.step();let vy=0;
+  for(let i=0;i<480;i++){vy-=20/120;controller.computeColliderMovement(collider,{x:5/120,y:vy/120,z:1/120});const m=controller.computedMovement(),p=body.translation();body.setNextKinematicTranslation({x:p.x+m.x,y:p.y+m.y,z:p.z+m.z});if(controller.computedGrounded())vy=-.3;world.step();}
+  const p=body.translation();assert.ok(p.x<14.7);assert.ok(p.y>.88&&p.y<.95);assert.ok(p.z>3.9);world.free();
+});
+test('directional defence intercepts all 24 actual blade paths at close combat distance',()=>{
+  for(let index=0;index<24;index++){
+    const {a,b,world}=duel();b.pos.z=1.55;b.pose(0);a.beginAttack(index);b.guard(true);b.guardTime=1;let blocked=false;
+    for(let i=0;i<220;i++){a.tick(1/120);b.tick(1/120);a.pos.add(a.rootDelta);a.pose(1/120);b.pose(1/120);const hit=resolveStrike(a,b,world);if(hit?.kind==='block'||hit?.kind==='deflect')blocked=true;}
+    assert.ok(blocked,`attack ${index}`);assert.equal(b.hp,100,`attack ${index}`);world.free();
+  }
+});
+test('blade collision cancels both equal attacks and creates a finite bind window',()=>{
+  const {a,b,world}=duel();b.reset(0,1.9,Math.PI);a.beginAttack(0);b.beginAttack(4);let clash=false;
+  for(let i=0;i<130;i++){a.tick(1/120);b.tick(1/120);a.pose(1/120);b.pose(1/120);const hit=resolveStrike(a,b,world)||resolveStrike(b,a,world);if(hit?.kind==='bind'){clash=true;assert.equal(a.active,false);assert.equal(b.active,false);}}
+  assert.ok(clash);assert.notEqual(a.state,'bind');assert.notEqual(b.state,'bind');world.free();
+});
