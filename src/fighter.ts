@@ -1,13 +1,15 @@
 import * as T from 'three';
 import {clone} from 'three/addons/utils/SkeletonUtils.js';
+import {RoundedBoxGeometry} from 'three/addons/geometries/RoundedBoxGeometry.js';
 import type {GLTF} from 'three/addons/loaders/GLTFLoader.js';
 import {type Segment} from './collision.ts';
 import {ATTACKS,STYLES,STANCES,GUARDS,POSES,PHASES,createPose,blendPose,sampleAttack,selectAttack,attackDuration,activeAttack,motionProgress,phaseAt,directionOf,curve,type Pose,type Style,type AttackInput,type V3} from './moves.ts';
 import {TwoBoneIK} from './ik.ts';
+import {CHARACTERS,type Character} from './characters.ts';
 
 export type State='idle'|'attack'|'guard'|'dodge'|'stagger'|'bind'|'charge'|'dead';
 export const FORCE_COST=45;
-const FORCE_ATTACKS=[0,1,12];
+const FORCE_ATTACKS=[24,25,26];
 const PARTS:[string,string,number,string][]=[['Hips','Spine2',.23,'abdomen'],['Neck','Head',.18,'head'],['LeftArm','LeftForeArm',.105,'left-shoulder'],['RightArm','RightForeArm',.105,'right-shoulder'],['LeftUpLeg','LeftLeg',.14,'legs'],['RightUpLeg','RightLeg',.14,'legs'],['LeftLeg','LeftFoot',.12,'legs'],['RightLeg','RightFoot',.12,'legs']];
 export class Fighter {
   root=new T.Group();model:T.Group;
@@ -16,6 +18,9 @@ export class Fighter {
   hurtboxes:{segment:Segment;previous:Segment;radius:number;region:string}[]=[];
   state:State='idle';time=0;hp=100;stamina=100;posture=0;combo=0;queued=false;connected=false;terrainHit=false;
   force=100;forceRecovery=0;private forceStep=-1;private bladeAura:T.MeshBasicMaterial;
+  character:Character=CHARACTERS[0];enabled=true;hitTargets=new Set<Fighter>();
+  private bladeShape=new T.Group();private bladeCore:T.MeshBasicMaterial;private crossguard:T.Mesh;private ringGuard:T.Mesh;
+  private heavyGuard=new T.Group();private collar:T.Mesh;
   velocity=new T.Vector3();knockback=new T.Vector3();dodgeDir=new T.Vector3();vertical=0;grounded=true;
   guardTime=99;guardReleased=true;cooldown=0;decision=0;strafe=1;ai='Approach';
   glow:T.PointLight;attackSerial=0;flash=0;enemy:boolean;
@@ -39,8 +44,12 @@ export class Fighter {
       if((o as T.Mesh).isMesh){
         const m=o as T.Mesh;m.castShadow=m.receiveShadow=true;
         const material=(m.material as T.MeshStandardMaterial).clone();m.material=material;
-        material.color.set(enemy?'#c8a795':'#a5bac4');material.metalness=.38;material.roughness=.65;
-        if(m.name.includes('visor')){material.metalness=.85;material.roughness=.2;material.color.set(enemy?'#c39267':'#8facb6');}
+        if(m.userData.character==='asterion'){material.metalness=.38;material.roughness=.65;}
+        if(m.name.includes('visor')){material.metalness=.85;material.roughness=.2;}
+        if(m.userData.character==='nyx'){
+          material.color.set(m.name.includes('Joints')?'#182d2b':'#88c9ac');material.metalness=.65;material.roughness=.4;
+        }
+        if(m.userData.character==='bastion'){material.color.setScalar(1.8);material.metalness=.3;material.roughness=.6;}
         this.tintMaterials.push(material);
       }
     });
@@ -52,27 +61,83 @@ export class Fighter {
     const gripMat=new T.MeshStandardMaterial({color:'#28343b',metalness:.86,roughness:.35});
     const hilt=new T.Mesh(new T.CylinderGeometry(.035,.045,.36,16),gripMat);hilt.rotation.x=Math.PI/2;hilt.position.z=-.02;hilt.castShadow=true;this.sword.add(hilt);
     for(let i=0;i<5;i++){const rib=new T.Mesh(new T.TorusGeometry(.041,.006,6,16),gripMat);rib.position.z=-.09+i*.04;this.sword.add(rib);}
-    const collar=new T.Mesh(new T.CylinderGeometry(.064,.049,.08,16),new T.MeshStandardMaterial({color:'#b8b5a5',metalness:.95,roughness:.23}));collar.rotation.x=Math.PI/2;collar.position.z=.17;this.sword.add(collar);
+    const steel=new T.MeshStandardMaterial({color:'#b1bec6',metalness:.7,roughness:.38});
+    this.collar=new T.Mesh(new T.CylinderGeometry(.064,.049,.08,16),new T.MeshStandardMaterial({color:'#b8b5a5',metalness:.95,roughness:.23}));this.collar.rotation.x=Math.PI/2;this.collar.position.z=.17;this.sword.add(this.collar);
     const color=enemy?'#ffc28a':'#a1e9f0';
-    const core=new T.Mesh(new T.CylinderGeometry(.017,.025,1.12,12),new T.MeshBasicMaterial({color:new T.Color(color).multiplyScalar(4),toneMapped:false}));core.rotation.x=Math.PI/2;core.position.z=.78;this.sword.add(core);
+    this.bladeCore=new T.MeshBasicMaterial({color:new T.Color(color).multiplyScalar(4),toneMapped:false});
     this.bladeAura=new T.MeshBasicMaterial({color,transparent:true,opacity:.24,depthWrite:false,blending:T.AdditiveBlending,toneMapped:false});
-    const sheath=new T.Mesh(new T.CylinderGeometry(.035,.043,1.13,12),this.bladeAura);sheath.rotation.x=Math.PI/2;sheath.position.z=.78;this.sword.add(sheath);
+    for(const flat of [false,true]){
+      const shape=new T.Group();
+      for(const aura of [false,true]){
+        const mesh=new T.Mesh(flat?new T.BoxGeometry(1,.25,1):new T.CylinderGeometry(.34,.5,1,12),aura?this.bladeAura:this.bladeCore);
+        if(!flat)mesh.rotation.x=Math.PI/2;mesh.position.z=.5;if(aura)mesh.scale.set(flat?1.45:1.7,flat?1.7:1,flat?1:1.7);shape.add(mesh);
+      }
+      this.bladeShape.add(shape);
+    }
+    const greatsword=new T.Group();greatsword.name='greatsword';
+    const rings=[[0,.46],[.055,.5],[.74,.4],[.88,.3]],vertices:number[]=[],indices:number[]=[],edges:number[]=[];
+    for(const [z,w] of rings)vertices.push(w,0,z,0,w*.16,z,-w,0,z,0,-w*.16,z);
+    const tip=vertices.length/3;vertices.push(0,0,1);indices.push(0,2,1,0,3,2);
+    for(let i=0;i<rings.length;i++)for(let j=0;j<4;j++){
+      const a=i*4+j,b=i*4+(j+1)%4,c=(i+1)*4+j,d=(i+1)*4+(j+1)%4;
+      if(i===rings.length-1)indices.push(a,b,tip);else indices.push(a,b,c,b,d,c);
+    }
+    for(let i=0;i<rings.length;i++)for(const side of [-1,1])for(const face of [-1,1]){
+      const [z,w]=rings[i],[nz,nw]=rings[i+1]||[1,0],t=w*.16,nt=nw*.16;
+      const a=[side*w,0,z],b=[side*w*.82,face*t*.18,z],c=[side*nw,0,nz],d=[side*nw*.82,face*nt*.18,nz];
+      edges.push(...a,...b,...c);if(i<rings.length-1)edges.push(...b,...d,...c);
+    }
+    const indexed=new T.BufferGeometry();indexed.setAttribute('position',new T.Float32BufferAttribute(vertices,3));indexed.setIndex(indices);
+    const bladeGeometry=indexed.toNonIndexed();indexed.dispose();bladeGeometry.computeVertexNormals();
+    const solid=new T.Mesh(bladeGeometry,steel);solid.name='greatsword-steel';solid.castShadow=solid.receiveShadow=true;greatsword.add(solid);
+    const edgeGeometry=new T.BufferGeometry();edgeGeometry.setAttribute('position',new T.Float32BufferAttribute(edges,3));
+    const edge=new T.Mesh(edgeGeometry,this.bladeCore);edge.name='greatsword-edge';edge.scale.set(1.002,1.002,1);greatsword.add(edge);
+    const halo=new T.Mesh(edgeGeometry,this.bladeAura);halo.scale.set(1.12,1.3,1);greatsword.add(halo);this.bladeShape.add(greatsword);
+    this.bladeShape.position.z=.23;this.sword.add(this.bladeShape);
+    this.crossguard=new T.Mesh(new T.BoxGeometry(.34,.045,.055),gripMat);this.crossguard.position.z=.18;this.sword.add(this.crossguard);
+    this.ringGuard=new T.Mesh(new T.TorusGeometry(.11,.014,8,24),gripMat);this.ringGuard.position.z=.16;this.sword.add(this.ringGuard);
+    const guardMetal=new T.MeshStandardMaterial({color:'#435360',metalness:.7,roughness:.46});
+    for(const side of [-1,1]){
+      const wing=new T.Mesh(new RoundedBoxGeometry(.17,.05,.065,2,.012),guardMetal);wing.position.set(side*.115,0,.185);wing.rotation.y=-side*.2;wing.castShadow=true;this.heavyGuard.add(wing);
+    }
+    const socket=new T.Mesh(new RoundedBoxGeometry(.14,.06,.09,2,.009),guardMetal);socket.position.z=.185;socket.castShadow=true;this.heavyGuard.add(socket);
+    const pommel=new T.Mesh(new T.CylinderGeometry(.05,.04,.075,8),guardMetal);pommel.rotation.x=Math.PI/2;pommel.position.z=-.23;pommel.castShadow=true;this.heavyGuard.add(pommel);this.sword.add(this.heavyGuard);
     this.glow=new T.PointLight(color,2.4,3,2);this.glow.position.z=.7;this.sword.add(this.glow);this.root.add(this.sword);
+    this.setCharacter(CHARACTERS[0]);
     this.root.updateMatrixWorld(true);this.pose(0);this.previous.a.copy(this.blade.a);this.previous.b.copy(this.blade.b);
   }
   get pos(){return this.root.position;}
+  get maxHp(){return this.character.health;}
+  get bladeColor(){return this.enemy&&this.character.id==='asterion'?'#ffc28a':this.character.color;}
+  get mobility(){return STYLES[this.style].mobility*this.character.mobility;}
+  setCharacter(character:Character){
+    this.character=character;this.personality={...character.personality};this.setStyle(character.style);
+    this.bladeShape.scale.set(character.bladeWidth,character.bladeWidth,character.bladeLength);
+    const heavy=character.id==='bastion';
+    this.bladeShape.children[0].visible=!character.flatBlade;this.bladeShape.children[1].visible=character.flatBlade&&!heavy;this.bladeShape.children[2].visible=heavy;
+    this.heavyGuard.visible=heavy;this.collar.visible=!heavy;
+    this.bladeCore.side=this.bladeAura.side=heavy?T.DoubleSide:T.FrontSide;this.bladeCore.needsUpdate=this.bladeAura.needsUpdate=true;
+    this.crossguard.visible=character.flatBlade&&!heavy;this.crossguard.scale.x=.7;this.ringGuard.visible=character.id==='iris';
+    this.bladeCore.color.set(this.bladeColor).multiplyScalar(heavy?1.4:character.flatBlade?2:4);this.bladeAura.color.set(this.bladeColor);
+    this.model.traverse(o=>{
+      if(!(o as T.Mesh).isMesh)return;
+      o.visible=o.userData.character===character.id;
+      if(o.userData.character==='asterion')(o as T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>).material.color.set(o.name.includes('visor')?this.enemy?'#c39267':'#8facb6':this.enemy?'#c8a795':'#a5bac4');
+    });
+  }
   get spec(){return ATTACKS[this.attackIndex];}
   get forceActive(){return this.state==='attack'&&this.forceStep>=0;}
-  get attackRate(){return STYLES[this.style].speed*(this.forceActive?1.18:1);}
+  get attackRate(){return STYLES[this.style].speed*this.character.speed*(this.forceActive?1.18:1);}
   get active(){return this.state==='attack'&&activeAttack(this.time,this.attackIndex)&&!this.connected;}
   get phase(){return this.state==='attack'?PHASES[phaseAt(this.attackIndex,this.time)]:this.state;}
-  get damage(){return Math.round(this.spec.damage*STYLES[this.style].damage*(this.forceActive?1.25:1));}
+  get damage(){return Math.round(this.spec.damage*STYLES[this.style].damage*this.character.damage*(this.forceActive?1.25:1));}
   setStyle(style:Style){if(!STYLES[style]||style===this.style)return;blendPose(this.styleEntry,this.poseState,this.poseState,0);this.style=style;this.transition=0;}
   setInput(input:AttackInput){this.buffered={...input};}
   attack(input:AttackInput={}){
     if(this.state==='attack'){this.queued=true;this.buffered={...input};this.bufferUntil=this.elapsed+.65;return false;}
     if(!['idle','guard','charge'].includes(this.state))return false;
-    const index=selectAttack(this.style,input,!this.grounded,this.dodgeCounter>0,this.riposte>0);
+    let index=selectAttack(this.style,input,!this.grounded,this.dodgeCounter>0,this.riposte>0);
+    if(this.character.id==='iris'&&(index===0||index===2))index=12;
     this.combo=0;return this.beginAttack(index);
   }
   useForce(){
@@ -85,7 +150,7 @@ export class Fighter {
     this.forceStep=forceStep;this.attackIndex=index;this.attackFacing=this.root.rotation.y;if(forceStep<0)this.stamina-=spec.cost;
     this.entry=structuredClone(this.poseState);this.state='attack';this.time=0;
     this.velocity.clampLength(0,.65);
-    this.connected=false;this.terrainHit=false;this.queued=false;this.attackSerial++;this.riposte=this.dodgeCounter=0;
+    this.connected=false;this.hitTargets.clear();this.terrainHit=false;this.queued=false;this.attackSerial++;this.riposte=this.dodgeCounter=0;
     this.motionScale=this.opponent?T.MathUtils.clamp((this.pos.distanceTo(this.opponent.pos)-.95)/1.2,.25,1):1;return true;
   }
   startCharge(){if((this.state==='idle'||this.state==='guard')&&this.stamina>=15){this.state='charge';this.time=0;this.charge=0;return true;}return false;}
@@ -111,7 +176,7 @@ export class Fighter {
     }
     const before=this.time;this.time+=dt*(this.state==='attack'?this.attackRate:1);
     if(this.state==='charge')this.charge=Math.min(1.4,this.time);
-    if(!['attack','dodge','dead','charge','bind'].includes(this.state))this.stamina=Math.min(100,this.stamina+dt*(this.state==='guard'?8:24));
+    if(!['attack','dodge','dead','charge','bind'].includes(this.state))this.stamina=Math.min(100,this.stamina+dt*(this.state==='guard'?8:24)*this.character.staminaRecovery);
     this.posture=Math.max(0,this.posture-dt*(this.state==='guard'?4:10));
     if(this.state==='attack'){
       const delta=motionProgress(this.time,this.attackIndex)-motionProgress(before,this.attackIndex);
@@ -143,10 +208,10 @@ export class Fighter {
   die(){this.state='dead';this.forceStep=-1;this.time=0;this.queued=false;this.velocity.set(0,0,0);}
   reset(x:number,z:number,yaw:number){
     this.pos.set(x,.02,z);this.root.rotation.set(0,yaw,0);this.model.rotation.set(0,Math.PI,0);this.model.position.set(0,0,0);
-    this.state='idle';this.time=0;this.hp=this.stamina=100;this.posture=0;this.velocity.set(0,0,0);this.knockback.set(0,0,0);this.rootDelta.set(0,0,0);
+    this.state='idle';this.time=0;this.hp=this.maxHp;this.stamina=100;this.hitTargets.clear();this.posture=0;this.velocity.set(0,0,0);this.knockback.set(0,0,0);this.rootDelta.set(0,0,0);
     this.force=100;this.forceRecovery=0;this.forceStep=-1;
     this.vertical=0;this.grounded=true;this.combo=0;this.attackIndex=0;this.queued=this.connected=this.terrainHit=false;this.attackSerial=0;this.cooldown=1.2;this.decision=0;this.guardTime=99;this.guardReleased=true;this.ai='Approach';this.flash=0;
-    this.riposte=this.dodgeCounter=this.recoil=this.charge=0;this.guardBroken=false;this.guardOverride=this.stanceOverride=-1;this.style='BALANCED';this.transition=1;this.elapsed=0;
+    this.riposte=this.dodgeCounter=this.recoil=this.charge=0;this.guardBroken=false;this.guardOverride=this.stanceOverride=-1;this.style=this.character.style;this.transition=1;this.elapsed=0;
     this.poseState=structuredClone(POSES.middle);this.entry=structuredClone(this.poseState);this.lastPosition.copy(this.pos);this.travelVelocity.set(0,0,0);this.nextFoot=1;this.wasWalking=false;this.footAttack=-1;this.attackStep=0;this.footsteps=0;
     for(const foot of this.feet){foot.initialized=false;foot.swinging=false;foot.progress=1;}
     this.pose(0);this.previous.a.copy(this.blade.a);this.previous.b.copy(this.blade.b);
@@ -178,7 +243,7 @@ export class Fighter {
       const offset=this.v[8].copy(grip).addScaledVector(dir,side==='Left'?-.145:0).addScaledVector(palm,-.074).sub(shoulder);
       if(offset.length()>.453)grip.addScaledVector(offset,.453/offset.length()-1);
     }
-    const a=this.v[1].copy(grip).addScaledVector(dir,.23),b=this.v[2].copy(grip).addScaledVector(dir,1.35);
+    const a=this.v[1].copy(grip).addScaledVector(dir,.23),b=this.v[2].copy(grip).addScaledVector(dir,.23+other.character.bladeLength);
     other.root.localToWorld(a);other.root.localToWorld(b);
     if(other.time>other.spec.windup-.08){a.copy(other.blade.a);b.copy(other.blade.b);}
     this.root.worldToLocal(a);this.root.worldToLocal(b);
@@ -197,7 +262,7 @@ export class Fighter {
       sampleAttack(this.delayed,this.attackIndex,this.time-.014,this.entry);for(let j=0;j<3;j++)p.blade[j]=this.delayed.blade[j];
     }else{
       const distance=this.opponent?this.pos.distanceTo(this.opponent.pos):3;
-      const stance=this.stanceOverride>=0?this.stanceOverride:distance>4?5:this.riposte>0?4:distance<1.3?1:STYLES[this.style].stance;
+      const stance=this.stanceOverride>=0?this.stanceOverride:this.character.id==='iris'&&this.style==='BALANCED'&&distance>=1.3?4:distance>4?5:this.riposte>0?4:distance<1.3?1:STYLES[this.style].stance;
       blendPose(p,POSES[STANCES[stance]],POSES[STANCES[stance]],0);
       if(this.state==='guard'){this.chooseGuard();blendPose(p,p,POSES[GUARDS[this.guardIndex]],1);this.aimGuard(p);}
       if(this.state==='charge')blendPose(p,p,POSES.roof,curve(this.charge/.55,1));
@@ -242,7 +307,8 @@ export class Fighter {
     }
     if(this.state==='attack'&&this.footAttack!==this.attackSerial){
       this.footAttack=this.attackSerial;this.attackStep=0;
-      for(const foot of this.feet)foot.swinging=false;
+      // Complete a step already in flight instead of dropping the foot at combo links.
+      for(const foot of this.feet)if(foot.swinging)foot.locomotion=true;
     }
     // A planted support foot must finish carrying the body before the other lifts.
     if(this.grounded&&!this.feet.some(f=>f.swinging)){
@@ -272,7 +338,9 @@ export class Fighter {
           let error=.20;
           for(let j=0;j<2;j++){
             this.v[1].fromArray(j===0?this.poseState.left:this.poseState.right);this.v[1].y=.13;this.root.localToWorld(this.v[1]);
-            const distance=this.v[1].distanceTo(this.feet[j].anchor);
+            const turn=Math.atan2(Math.sin(this.root.rotation.y-this.feet[j].yaw),Math.cos(this.root.rotation.y-this.feet[j].yaw));
+            // Replant a turned foot even when its ankle has barely moved.
+            const distance=Math.max(this.v[1].distanceTo(this.feet[j].anchor),Math.abs(turn)*.6);
             if(distance>error){index=j;error=distance;target.copy(this.v[1]);}
           }
           if(error>.20)this.startStep(index,target,.25,.08);
@@ -393,7 +461,7 @@ export class Fighter {
     this.solveHands();
     for(const side of ['Left','Right'])for(const digit of ['Index','Middle','Ring','Pinky'])for(let i=1;i<4;i++)this.bones.get(side+'Hand'+digit+i)?.rotateZ(side==='Right'?-.95:.95);
     this.root.updateMatrixWorld(true);
-    this.blade.a.set(0,0,.23);this.sword.localToWorld(this.blade.a);this.blade.b.set(0,0,1.35);this.sword.localToWorld(this.blade.b);
+    this.blade.a.set(0,0,.23);this.sword.localToWorld(this.blade.a);this.blade.b.set(0,0,.23+this.character.bladeLength);this.sword.localToWorld(this.blade.b);
     this.bladeSpeed=dt>0?this.blade.b.distanceTo(this.previous.b)/dt:0;
     this.bladeVelocity.subVectors(this.blade.b,this.previous.b).multiplyScalar(dt>0?1/dt:0);this.hiltVelocity.subVectors(this.blade.a,this.previous.a).multiplyScalar(dt>0?1/dt:0);
     for(let i=0;i<PARTS.length;i++){
@@ -402,7 +470,7 @@ export class Fighter {
       if(dt===0){box.previous.a.copy(box.segment.a);box.previous.b.copy(box.segment.b);}
     }
     for(const m of this.tintMaterials){m.emissive.set(this.enemy?'#9c451e':'#357d89');m.emissiveIntensity=this.flash>0?.28:0;}
-    this.bladeAura.color.set(this.forceActive?'#b8a1ff':this.enemy?'#ffc28a':'#a1e9f0');this.bladeAura.opacity=this.forceActive?.38:.24;
+    this.bladeAura.color.set(this.forceActive?'#b8a1ff':this.bladeColor);this.bladeAura.opacity=this.forceActive?.38:this.character.id==='bastion'?.12:this.character.flatBlade?.16:.24;
     this.glow.color.copy(this.bladeAura.color);this.glow.intensity=this.state==='dead'?.5:this.forceActive?3.2:2.1+this.charge*.4;
   }
 }

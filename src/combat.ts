@@ -6,9 +6,10 @@ import type {Fighter} from './fighter.ts';
 export interface Impact {kind:'hit'|'block'|'clash'|'parry'|'wall'|'bind'|'deflect';point:Vector3;direction:Vector3;guardBroken?:boolean;heavy?:boolean;strength:number;region?:string}
 const previous=new Vector3(),current=new Vector3(),delta=new Vector3(),sweepBall=new RAPIER.Ball(.03);
 export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.World):Impact|null {
-  if(!attacker.active||defender.state==='dead')return null;
+  if(!attacker.enabled||!defender.enabled||!attacker.active||defender.state==='dead'||attacker.hitTargets.has(defender))return null;
   const attack=attacker.spec,heavy=attack.heavy;
   const strength=Math.min(1.5,(heavy?1.05:.55)+attacker.bladeSpeed*.012);
+  sweepBall.radius=attacker.character.bladeWidth/2+.005;
   // Sweep the full blade radius against static geometry before either combatant.
   for(let i=0;i<=16;i++){
     previous.lerpVectors(attacker.previous.a,attacker.previous.b,i/16);current.lerpVectors(attacker.blade.a,attacker.blade.b,i/16);delta.subVectors(current,previous);
@@ -23,7 +24,7 @@ export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.Wor
   const direction=delta.subVectors(attacker.blade.b,attacker.previous.b).normalize().clone();
   if(direction.lengthSq()<.01)direction.subVectors(defender.pos,attacker.pos).normalize();
   if(defender.state==='guard'||defender.state==='attack'){
-    const point=sweptContact(attacker.previous,attacker.blade,defender.previous,defender.blade,.09);
+    const point=sweptContact(attacker.previous,attacker.blade,defender.previous,defender.blade,.04+(attacker.character.bladeWidth+defender.character.bladeWidth)/2);
     if(point){
       const guarded=defender.state==='guard';
       const parry=guarded&&defender.guardTime<.18&&defender.stamina>=8;
@@ -34,7 +35,7 @@ export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.Wor
         return {kind:'parry',point,direction,heavy,strength:1.1};
       }
       if(guarded){
-        defender.stamina=Math.max(0,defender.stamina-(heavy?24:12));defender.posture=Math.min(100,defender.posture+(heavy?38:20));
+        defender.stamina=Math.max(0,defender.stamina-(heavy?24:12)*defender.character.guardCost);defender.posture=Math.min(100,defender.posture+(heavy?38:20)*defender.character.guardCost);
         const guardBroken=defender.stamina<=0||defender.posture>=100;
         defender.knockback.subVectors(defender.pos,attacker.pos).setY(0).normalize().multiplyScalar(heavy?3:1.2);
         attacker.react(direction.clone().negate(),heavy?.55:.38,'right-shoulder');
@@ -54,9 +55,9 @@ export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.Wor
   }
   if(defender.state==='dodge'&&defender.time>.06&&defender.time<.31)return null;
   for(const body of defender.hurtboxes){
-    const point=sweptContact(attacker.previous,attacker.blade,body.previous,body.segment,body.radius+.025);
+    const point=sweptContact(attacker.previous,attacker.blade,body.previous,body.segment,body.radius+attacker.character.bladeWidth/2);
     if(!point)continue;
-    attacker.connected=true;defender.hp=Math.max(0,defender.hp-attacker.damage);defender.flash=.14;
+    attacker.hitTargets.add(defender);defender.hp=Math.max(0,defender.hp-attacker.damage);defender.flash=.14;
     defender.knockback.copy(direction).setY(0).normalize().multiplyScalar(heavy?3.6:1.7);
     defender.posture=Math.min(100,defender.posture+(heavy?24:13));
     const toward=new Vector3().subVectors(attacker.pos,defender.pos),back=toward.dot(new Vector3(Math.sin(defender.root.rotation.y),0,Math.cos(defender.root.rotation.y)))<0;

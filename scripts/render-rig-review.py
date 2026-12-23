@@ -30,20 +30,22 @@ def raster(projected,vertices,faces,uv,tex,colors,emissive,w,h,light):
     z=u*a[2]+v*b[2]+t*c[2]
     if z>=depth[y,x]:continue
     depth[y,x]=z;tu=(uv[i0,0]*u+uv[i1,0]*v+uv[i2,0]*t)%1;tv=(uv[i0,1]*u+uv[i1,1]*v+uv[i2,1]*t)%1
-    for k in range(3):image[y,x,k]=min(255,int(255*(tex[mi,int((1-tv)*(tex.shape[1]-1)),int(tu*(tex.shape[2]-1)),k]**2.2*colors[mi,k]*shade)**(1/2.2)))
+    for k in range(3):image[y,x,k]=min(255,int(255*(tex[mi,int(tv*(tex.shape[1]-1)),int(tu*(tex.shape[2]-1)),k]**2.2*colors[mi,k]*shade)**(1/2.2)))
  return image
 w,h=400,440
 views=[('FRONT',0),('SIDE',math.pi/2),('REAR',math.pi)]
 font=ImageFont.truetype('/System/Library/Fonts/Menlo.ttc',11)
 def render(si,view):
- sample=g['samples'][si];v=poses[si];angle=view[1];right=np.array([math.cos(angle),0,-math.sin(angle)]);forward=np.array([-math.sin(angle),0,-math.cos(angle)]);center=np.array(sample['root']);center[1]=1.9 if sample['kind']=='attack' and sample['index']==10 else 1.4;scale=82 if sample['kind']=='attack' and sample['index']==10 else 110;rel=v-center
+ sample=g['samples'][si];v=poses[si];angle=view[1];right=np.array([math.cos(angle),0,-math.sin(angle)]);forward=np.array([-math.sin(angle),0,-math.cos(angle)]);center=np.array(sample['root']);center[1]=1.9 if sample['kind']=='attack' and sample['index']==10 else 1.4;scale=82 if sample['kind']=='attack' and sample['index']==10 else 110
+ if sample['kind']=='stance' and sample['label']=='middle':center[1]=.9;scale=170
+ rel=v-center
  p=np.column_stack((rel@right*scale+w/2,-rel[:,1]*scale+h/2,rel@forward));light=np.array([math.sin(angle)*.5,1,math.cos(angle)*.5]);light/=np.linalg.norm(light);light=light.astype(np.float32)
  image=Image.fromarray(raster(p,v,faces,uv,textures,colors,emissive,w,h,light));draw=ImageDraw.Draw(image)
  draw.text((9,8),view[0]+' / '+sample['phase'],fill='#a9dfe4',font=font);draw.text((9,25),f"{sample['time']:.3f}s   {sample['label']}",fill='#d1d9df',font=font)
  draw.line([(8,h-66),(w-8,h-66)],fill='#547079');draw.text((9,h-20),'OFFLINE RIG / NOT GAMEPLAY',fill='#9cabb5',font=font)
  return image
-for index in range(24):
- sheet=Image.new('RGB',(w*8,h*3));samples=[i for i,s in enumerate(g['samples']) if s['kind']=='attack' and s['index']==index]
+for index in sorted(set(s['index'] for s in g['samples'] if s['kind']=='attack')):
+ samples=[i for i,s in enumerate(g['samples']) if s['kind']=='attack' and s['index']==index];sheet=Image.new('RGB',(w*len(samples),h*3))
  for row,view in enumerate(views):
   for col,si in enumerate(samples):sheet.paste(render(si,view),(col*w,row*h))
  sheet.save(f"{out}/{index+1:02d}-{g['samples'][samples[0]]['label']}.jpg",quality=87)
@@ -53,4 +55,4 @@ for kind in ['guard','stance']:
  for row,view in enumerate(views):
   for col,si in enumerate(samples):sheet.paste(render(si,view),(col*w,row*h))
  sheet.save(f'{out}/{kind}s.jpg',quality=90)
-json.dump({'notice':'Offline geometry diagnostic, not browser/gameplay capture','attacks':24,'timesPerAttack':8,'viewsPerTime':3,'attackViews':576,'guards':10,'stances':6},open(out+'/manifest.json','w'),indent=2)
+json.dump({'notice':'Offline geometry diagnostic, not browser/gameplay capture','samples':len(g['samples']),'viewsPerTime':len(views),'views':len(g['samples'])*len(views)},open(out+'/manifest.json','w'),indent=2)

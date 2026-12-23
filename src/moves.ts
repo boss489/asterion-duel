@@ -66,6 +66,19 @@ export const POSES:Record<string,Pose>={
   lowerR:pose([-.4,.89,.46],[.4,.78,-.5],-.43,.26,.25,[.27,.13,-.26],[-.33,.13,.33],1,-.08),
   deflect:pose([-.36,1.19,.53],[1.2,.35,.65],-.4,.12,.11,[.31,.13,.31],[-.25,.13,-.28],0,.08),
   absorb:pose([-.39,1.31,.35],[1.18,.32,.15],-.26,-.22,.23,[.25,.13,.02],[-.32,.20,-.45],1,-.05),
+  riposteSweep:pose([-.36,1.38,.39],[-.95,.92,-.6],-.78,-.08,.14,[.32,.13,.26],[-.29,.2,-.23],1,-.06),
+  riposteLoad:pose([-.39,1.54,.30],[-1.08,1.2,-.5],-.95,-.14,.18,[.34,.13,.43],[-.3,.13,-.27],1,-.08),
+  riposteCut:pose([-.06,1.28,.62],[.1,.12,.2],.35,.34,.20,[.34,.13,.47],[-.28,.13,-.31],1,.06),
+  riposteExit:pose([.28,.94,.40],[1.5,-.4,.55],1.05,.28,.22,[.34,.13,.47],[-.28,.13,-.31],1,.10),
+  arcLoad:pose([-.46,1.43,.23],[-1.52,.78,-.55],-1.22,-.14,.19,[.32,.24,.16],[-.3,.13,-.28],0,-.12),
+  arcCut:pose([-.16,1.22,.61],[-.16,.20,-.12],.08,.32,.20,[.37,.13,.48],[-.3,.13,-.32],0,.07),
+  arcExit:pose([.33,.91,.38],[1.62,-.32,.65],1.23,.27,.23,[.37,.13,.48],[-.26,.13,-.29],0,.15),
+  reverseArc:pose([.30,.95,.39],[1.53,-.35,.65],1.10,.24,.24,[.29,.13,-.27],[-.36,.23,.18],1,.12),
+  reverseDrive:pose([-.02,1.25,.61],[.14,.05,.14],-.10,.32,.21,[.28,.13,-.31],[-.37,.13,.47],1,-.06),
+  reverseCrown:pose([-.40,1.58,.29],[-1.25,1.02,-.45],-1.20,-.12,.14,[.28,.13,-.28],[-.37,.13,.47],1,-.12),
+  crown:pose([-.09,1.72,.27],[-.20,1.42,.05],-.55,-.21,.20,[.32,.24,.18],[-.33,.13,-.34],1,-.05),
+  crownCut:pose([-.05,1.30,.64],[.03,.08,.05],.38,.40,.24,[.35,.13,.52],[-.31,.13,-.35],1,.06),
+  crownEnd:pose([-.08,.86,.53],[.12,-.72,.12],.72,.42,.30,[.35,.13,.52],[-.29,.13,-.31],1,.10),
 };
 export const STANCES=['low','vertical','high','middle','point','rear'] as const;
 export const GUARDS=['overheadGuard','upperL','upperR','guardL','guardR','lowerL','lowerR','deflect','brace','absorb'] as const;
@@ -85,8 +98,8 @@ function attack(id:string,name:string,style:Style,frames:string[],phases:number[
 }
 export const ATTACKS:Attack[]=[
   attack('diagonal','사선 베기','BALANCED',['middle','rear','coilR','cutR','endL','lowL','lowL'],[.09,.13,.08,.17,.11,.18],19,13,[0,.28],[1,13,7]),
-  attack('rising','물러나 올려베기','BALANCED',['lowL','evadeL','lowL','rise','riseEnd','high','high'],[.07,.11,.08,.17,.12,.18],20,13,[0,-.28],[12,2,16]),
-  attack('overhead','전진 내려베기','BALANCED',['high','high','roof','drop','buried','low','low'],[.11,.15,.09,.19,.16,.23],25,17,[0,.47],[1,19,13],true),
+  attack('rising','물러나 올려베기','BALANCED',['lowL','evadeL','lowL','reverseDrive','reverseCrown','high','high'],[.07,.11,.08,.17,.12,.18],20,13,[0,-.28],[12,2,16]),
+  attack('overhead','전진 내려베기','BALANCED',['high','high','crown','crownCut','crownEnd','low','low'],[.11,.15,.09,.19,.16,.23],25,17,[0,.47],[1,19,13],true),
   attack('left-cut','좌측 횡베기','BALANCED',['low','rear','sideLoad','sideCut','sideExit','vertical','vertical'],[.08,.13,.07,.18,.12,.17],18,12,[.4,.08],[4,2,12]),
   attack('right-cut','우측 역횡베기','BALANCED',['vertical','coilL','reverseLoad','reverseCut','reverseExit','rear','rear'],[.09,.12,.075,.18,.12,.18],19,13,[-.4,.09],[3,2,17]),
   attack('enter-left','좌측 대각 진입','BALANCED',['rear','sideLoad','coilR','crossL','endL','lowL','lowL'],[.09,.14,.07,.16,.14,.18],21,14,[.32,.38],[1,4,13]),
@@ -100,14 +113,17 @@ export const ATTACKS:Attack[]=[
   attack('withdraw-cut','찌르기 회수 측면베기','BALANCED',['point','retract','sideLoad','sideCut','sideExit','vertical','vertical'],[.06,.10,.065,.16,.13,.17],20,12,[.18,-.14],[4,2,17]),
   attack('heavy','양손 중량 베기','POWER',['middle','brace','roof','hammerImpact','buried','landing','low'],[.16,.24,.11,.23,.23,.29],32,25,[0,.51],[19,20,1],true),
   attack('charged','충전 파쇄 베기','POWER',['high','rear','roof','crossR','buried','landing','lowL'],[.17,.26,.09,.25,.26,.32],39,31,[0,.65],[19,2,20],true),
-  attack('riposte','패링 빈틈 찌르기','SPEED',['brace','counterLoad','pull','counterCut','thrust','retract','point'],[.035,.065,.045,.14,.10,.16],24,12,[0,.45],[13,17,4],false,true),
-  attack('quick-double','손목 회수 사선연격','SPEED',['rear','retract','coilR','cutR','endL','lowL','lowL'],[.04,.075,.05,.14,.08,.14],14,9,[.12,.2],[18,12,7]),
+  attack('riposte','패링 반전 가르기','BALANCED',['deflect','riposteSweep','riposteLoad','riposteCut','riposteExit','lowL','point'],[.055,.09,.065,.18,.13,.20],24,12,[.16,.45],[1,13,4]),
+  attack('quick-double','발디딤 사선연격','SPEED',['rear','retract','arcLoad','arcCut','arcExit','lowL','lowL'],[.04,.075,.05,.14,.08,.14],14,9,[.12,.2],[18,12,7]),
   attack('quick-return','교차 발바꿈 올려베기','SPEED',['lowL','retract','crossStep','reverseCut','backhand','retract','point'],[.05,.07,.05,.14,.085,.15],16,10,[-.14,.18],[12,17,13]),
   attack('low-sweep','낮은 양손 쓸어베기','POWER',['low','evadeL','sweepLoad','sweepCut','sweepExit','lowL','lowL'],[.13,.20,.09,.22,.20,.26],28,22,[.22,.24],[20,2,14],true),
   attack('rising-power','골반 반전 양손 올려베기','POWER',['lowL','landing','lowL','rise','roof','high','high'],[.12,.18,.085,.22,.21,.27],30,23,[-.18,.34],[21,14,2],true),
   attack('shoulder-cleave','어깨 위 교차 파쇄','POWER',['high','coilL','reverseLoad','crossR','buried','low','low'],[.13,.22,.09,.23,.22,.28],33,25,[-.24,.43],[19,20,1],true),
   attack('passing-thrust','측면 통과 찌르기','SPEED',['rear','evadeL','pull','counterCut','thrust','sideExit','vertical'],[.065,.10,.055,.14,.12,.18],20,13,[.42,.35],[4,13,17],false,true),
   attack('retreat-cleave','후퇴 견제 역베기','POWER',['middle','absorb','coilL','reverseCut','reverseExit','high','high'],[.11,.19,.09,.21,.19,.25],27,20,[-.12,-.40],[14,20,3],true),
+  attack('force-arc','포스 · 개문 사선베기','BALANCED',['middle','rear','arcLoad','arcCut','arcExit','reverseArc','reverseArc'],[.09,.16,.085,.21,.13,.18],19,0,[.24,.38],[25]),
+  attack('force-return','포스 · 반전 올려베기','BALANCED',['reverseArc','reverseArc','reverseArc','reverseDrive','reverseCrown','crown','crown'],[.06,.105,.08,.20,.14,.18],20,0,[-.27,.20],[26]),
+  attack('force-crown','포스 · 양손 종결베기','BALANCED',['crown','crown','crown','crownCut','crownEnd','buried','low'],[.07,.13,.085,.21,.18,.25],18,0,[.03,.48],[1,19,13]),
 ];
 export function attackDuration(index:number){return ATTACKS[index].phases.reduce((a,b)=>a+b,0);}
 export function activeAttack(time:number,index:number){const a=ATTACKS[index];return time>=a.windup&&time<=a.windup+a.active;}
@@ -123,7 +139,16 @@ export function blendPose(out:Pose,a:Pose,b:Pose,t:number){
 }
 export function sampleAttack(out:Pose,index:number,time:number,entry:Pose){
   const a=ATTACKS[index];let elapsed=0,i=0;for(;i<5&&time>elapsed+a.phases[i];i++)elapsed+=a.phases[i];
-  return blendPose(out,i===0?entry:POSES[a.frames[i]],POSES[a.frames[i+1]],curve((time-elapsed)/a.phases[i],a.curves[i]));
+  const from=i===0?entry:POSES[a.frames[i]],to=POSES[a.frames[i+1]],t=curve((time-elapsed)/a.phases[i],a.curves[i]);
+  blendPose(out,from,to,t);
+  // Round wrist paths through adjacent poses without overshooting arm reach.
+  const before=i<2?entry:POSES[a.frames[i-1]],after=POSES[a.frames[Math.min(6,i+2)]];
+  for(const key of ['hand','offhand'] as const)for(let j=0;j<3;j++){
+    const x=from[key][j],y=to[key][j],lo=Math.min(x,y)-.025,hi=Math.max(x,y)+.025;
+    const c1=Math.max(lo,Math.min(hi,x+(y-before[key][j])*.12)),c2=Math.max(lo,Math.min(hi,y-(after[key][j]-x)*.12)),u=1-t;
+    out[key][j]=u*u*u*x+3*u*u*t*c1+3*u*t*t*c2+t*t*t*y;
+  }
+  return out;
 }
 export function motionProgress(time:number,index:number){const a=ATTACKS[index];return curve((time-a.phases[0])/(a.windup+a.active-a.phases[0]),1);}
 export interface AttackInput {x?:number;z?:number;running?:boolean;heavy?:boolean;charged?:boolean}

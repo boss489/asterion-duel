@@ -26,6 +26,6 @@ test('zero length segments remain finite',()=>{
   assert.equal(closestSegments(segment([0,0,0],[0,0,0]),segment([1,0,0],[1,0,0])).distance,1);
   assert.equal(closestSegments(segment([0,0,0],[0,0,0]),segment([-1,0,0],[1,0,0])).distance,0);
 });
-test('windup and recovery cannot damage, all 24 attacks have active windows',()=>{
+test('windup and recovery cannot damage, all attacks have active windows',()=>{
   ATTACKS.forEach((a,i)=>{assert.equal(activeAttack(a.windup-.001,i),false);assert.equal(activeAttack(a.windup+a.active/2,i),true);assert.equal(activeAttack(a.windup+a.active+.001,i),false);assert.ok(attackDuration(i)>a.windup+a.active);});
 });

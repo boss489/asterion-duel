@@ -3,14 +3,14 @@ import {test} from 'node:test';
 import {Scene,Vector3,Quaternion} from 'three';
 import {loadRig} from './rig-fixture.ts';
 import {Fighter} from '../src/fighter.ts';
-import {ATTACKS,GUARDS,STANCES,STYLES,POSES,selectAttack,attackDuration,type Style} from '../src/moves.ts';
+import {ATTACKS,GUARDS,STANCES,STYLES,POSES,selectAttack,attackDuration,sampleAttack,createPose,type Style} from '../src/moves.ts';
 import {closestSegments} from '../src/collision.ts';
 const gltf=await loadRig();
 function fighter(){const f=new Fighter(gltf,false,new Scene());f.reset(0,0,0);return f;}
 function advance(f:Fighter,dt=1/120){f.tick(dt);f.pos.add(f.rootDelta);f.pose(dt);}
 
-test('24 authored attacks have distinct full-body paths, six stages and valid links',()=>{
-  assert.equal(ATTACKS.length,24);assert.equal(new Set(ATTACKS.map(a=>a.frames.join('/'))).size,24);
+test('27 authored attacks have distinct full-body paths, six stages and valid links',()=>{
+  assert.equal(ATTACKS.length,27);assert.equal(new Set(ATTACKS.map(a=>a.frames.join('/'))).size,27);
   for(const a of ATTACKS){assert.equal(a.phases.length,6);assert.equal(a.frames.length,7);assert.ok(a.phases.every(v=>v>0));assert.ok(a.frames.every(v=>POSES[v]));assert.ok(a.next.every(i=>ATTACKS[i]));}
   assert.equal(GUARDS.length,10);assert.equal(STANCES.length,6);
 });
@@ -22,7 +22,7 @@ test('every input direction, aerial, sprint, heavy, charge and counter route is 
 });
 test('all production-rig attacks move hips, knees, planted feet and blade without stretching arms or entering body capsules',()=>{
   const f=fighter();
-  for(let index=0;index<24;index++){
+  for(let index=0;index<ATTACKS.length;index++){
     f.reset(0,0,0);f.setStyle(ATTACKS[index].style);f.beginAttack(index);
     const startHip=f.bones.get('Hips')!.quaternion.clone(),startKnee=f.bones.get('LeftLeg')!.quaternion.clone(),startBlade=f.blade.b.clone();
     let hips=0,knees=0,sweep=0,grip=0,foot=0,torso=Infinity,steps=0;
@@ -54,6 +54,31 @@ test('combo buffers preserve current pose and accept a changed movement directio
   const f=fighter();f.attack();while(f.time<.35)advance(f);f.attack({x:1});let previous=f.blade.b.clone(),transitionDistance=0;
   for(let i=0;i<100&&f.combo===0;i++){previous.copy(f.blade.b);advance(f);if(f.combo===1)transitionDistance=f.blade.b.distanceTo(previous);}
   assert.equal(f.combo,1);assert.equal(f.attackIndex,3);assert.ok(transitionDistance<.2);
+});
+test('curved wrist paths stay continuous at all attack phase boundaries',()=>{
+  const before=createPose(),after=createPose();
+  for(let index=0;index<ATTACKS.length;index++){
+    let time=0;
+    for(const duration of ATTACKS[index].phases){
+      time+=duration;sampleAttack(before,index,time-1e-6,POSES.middle);sampleAttack(after,index,time+1e-6,POSES.middle);
+      for(const key of ['hand','offhand'] as const){
+        assert.ok(after[key].every(Number.isFinite));assert.ok(new Vector3(...before[key]).distanceTo(new Vector3(...after[key]))<.0001);
+      }
+    }
+  }
+});
+test('starting and chaining attacks complete a raised step instead of snapping it to the floor',()=>{
+  const f=fighter();f.velocity.z=3.25;
+  for(let i=0;i<12;i++){f.tick(1/120);f.pos.addScaledVector(f.velocity,1/120);f.pose(1/120);}
+  const side=f.footLocked[0]?'RightFoot':'LeftFoot',raised=f.bonePos(side);assert.ok(raised.y>.18);
+  f.attack();advance(f);assert.ok(f.bonePos(side).y>.16);assert.equal(f.footLocked[side==='LeftFoot'?0:1],false);
+  f.reset(0,0,0);f.useForce();let links=0,serial=f.attackSerial;
+  for(let i=0;i<480&&f.state==='attack';i++){
+    const feet=[f.bonePos('LeftFoot'),f.bonePos('RightFoot')];advance(f);
+    if(f.attackSerial!==serial){for(let side=0;side<2;side++)assert.ok(f.bonePos(side?'RightFoot':'LeftFoot').distanceTo(feet[side])<.06);serial=f.attackSerial;links++;}
+    assert.ok(f.footLocked.some(Boolean));assert.ok(Math.max(...f.footError)<.005);
+  }
+  assert.equal(links,2);
 });
 test('ten guards and six stances solve finite joints and keep the two-handed grip',()=>{
   const f=fighter();for(let i=0;i<10;i++){f.reset(0,0,0);f.guardOverride=i;f.guard(true);for(let j=0;j<80;j++)advance(f);assert.ok(f.gripError<.002,`guard ${i}`);}
@@ -102,6 +127,29 @@ test('attack lead foot plants through contact while hips and shoulders turn thro
     assert.ok(lift>.23,`visible entry step: ${index}`);assert.ok(plantedAtContact,`contact support: ${index}`);
     const span=(values:Quaternion[])=>Math.max(...values.map(q=>values[0].angleTo(q)));
     assert.ok(span(hips)>.42,`hip drive: ${index}`);assert.ok(span(chest)>.7,`torso follow-through: ${index}`);
+  }
+});
+
+test('turning in place replants both feet without sliding the support foot or shuffling after settling',()=>{
+  for(const yaw of [-Math.PI/2,-Math.PI/6,Math.PI/6,Math.PI/2]){
+    const f=fighter(),sides=['LeftFoot','RightFoot'];
+    const initial=sides.map(side=>f.bones.get(side)!.getWorldQuaternion(new Quaternion()));
+    const positions=sides.map(side=>f.bonePos(side)),locked=[...f.footLocked];
+    for(let frame=0;frame<240;frame++){
+      f.root.rotation.y=yaw*Math.min(1,(frame+1)/90);advance(f);
+      assert.ok(f.footLocked.some(Boolean),'turning needs a support foot');
+      for(let side=0;side<2;side++){
+        const point=f.bonePos(sides[side]);
+        if(locked[side]&&f.footLocked[side])assert.ok(point.distanceTo(positions[side])<.002,'support foot slides');
+        positions[side].copy(point);locked[side]=f.footLocked[side];
+      }
+      assert.ok(Math.max(...f.footError)<.002);
+    }
+    for(let side=0;side<2;side++){
+      const expected=new Quaternion().setFromAxisAngle(new Vector3(0,1,0),yaw).multiply(initial[side]);
+      assert.ok(expected.angleTo(f.bones.get(sides[side])!.getWorldQuaternion(new Quaternion()))<.35,'foot stayed facing the old direction');
+    }
+    const settled=f.footsteps;for(let frame=0;frame<120;frame++)advance(f);assert.equal(f.footsteps,settled);
   }
 });
 

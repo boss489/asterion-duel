@@ -27,6 +27,25 @@ test('late guard causes parry and stagger, not body damage',()=>{
   for(let i=0;i<100;i++){a.tick(1/120);b.tick(1/120);if(i===32)b.guard(true);a.pose(1/120);b.pose(1/120);const hit=resolveStrike(a,b,world);if(hit?.kind==='parry'){parried=true;assert.equal(a.state,'stagger');}}
   assert.ok(parried);assert.equal(b.hp,100);world.free();
 });
+test('a real parry opens the dedicated turning riposte, which still needs blade contact and hits once',()=>{
+  const {a,b,world}=duel();a.attack();let parried=false;
+  for(let i=0;i<100&&!parried;i++){
+    a.tick(1/120);b.tick(1/120);if(i===32)b.guard(true);a.pose(1/120);b.pose(1/120);
+    parried=resolveStrike(a,b,world)?.kind==='parry';
+  }
+  assert.ok(parried);assert.ok(b.riposte>0);assert.equal(b.hp,100);
+  assert.ok(b.attack());assert.equal(b.spec.id,'riposte');assert.equal(b.spec.thrust,false);assert.equal(b.riposte,0);
+  let hits=0;
+  for(let i=0;i<150;i++){
+    a.tick(1/120);b.tick(1/120);b.pos.add(b.rootDelta);a.pose(1/120);b.pose(1/120);
+    if(resolveStrike(b,a,world)?.kind==='hit')hits++;
+  }
+  assert.equal(hits,1);assert.equal(a.hp,76);
+  b.reset(0,1.65,Math.PI);b.riposte=.75;b.tick(.8);b.attack();assert.notEqual(b.spec.id,'riposte');
+  b.reset(0,8,Math.PI);b.riposte=.75;b.attack();a.reset(0,0,0);
+  for(let i=0;i<150;i++){a.tick(1/120);b.tick(1/120);a.pose(1/120);b.pose(1/120);assert.equal(resolveStrike(b,a,world),null);}
+  assert.equal(a.hp,100);world.free();
+});
 test('empty stamina breaks a held guard and cannot produce a free parry',()=>{
   const {a,b,world}=duel();a.attack();b.guard(true);b.guardTime=1;let broken=false;
   for(let i=0;i<100;i++){a.tick(1/120);b.tick(1/120);b.stamina=1;a.pose(1/120);b.pose(1/120);const hit=resolveStrike(a,b,world);if(hit?.guardBroken){broken=true;assert.equal(b.state,'stagger');}}
@@ -49,8 +68,8 @@ test('Rapier movement slides along a wall, lands, and cannot cross the room boun
   for(let i=0;i<480;i++){vy-=20/120;controller.computeColliderMovement(collider,{x:5/120,y:vy/120,z:1/120});const m=controller.computedMovement(),p=body.translation();body.setNextKinematicTranslation({x:p.x+m.x,y:p.y+m.y,z:p.z+m.z});if(controller.computedGrounded())vy=-.3;world.step();}
   const p=body.translation();assert.ok(p.x<14.7);assert.ok(p.y>.88&&p.y<.95);assert.ok(p.z>3.9);world.free();
 });
-test('directional defence intercepts all 24 actual blade paths at close combat distance',()=>{
-  for(let index=0;index<24;index++){
+test('directional defence intercepts every actual blade path at close combat distance',()=>{
+  for(let index=0;index<ATTACKS.length;index++){
     const {a,b,world}=duel();b.pos.z=1.55;b.pose(0);a.beginAttack(index);b.guard(true);b.guardTime=1;let blocked=false;
     for(let i=0;i<220;i++){a.tick(1/120);b.tick(1/120);a.pos.add(a.rootDelta);a.pose(1/120);b.pose(1/120);const hit=resolveStrike(a,b,world);if(hit?.kind==='block'||hit?.kind==='deflect')blocked=true;}
     assert.ok(blocked,`attack ${index}`);assert.equal(b.hp,100,`attack ${index}`);world.free();

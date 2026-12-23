@@ -38,8 +38,11 @@ export async function buildHangar(scene: T.Scene, renderer: T.WebGLRenderer) {
   box(0,1.2,-15.3,30,2.4,.6,dark,0,true); box(0,10,-15.3,30,2,.6,dark,0,true);
   // The observation aperture is physically sealed, even though its glass is almost invisible.
   obstacles.push({center:new T.Vector3(0,5.5,-15.25),half:new T.Vector3(15,5.5,.25)});
-  const floorMat = steel.clone(); floorMat.color.set('#65747c');
-  for(let x=-12.5;x<15;x+=5) for(let z=-12.5;z<15;z+=5) box(x,-.045,z,4.97,.08,4.97,floorMat,.02);
+  const floorMat = steel.clone(); floorMat.color.set('#65747c');floorMat.normalScale.set(.16,.16);
+  const floorMaps=[diff,normal,arm].map(texture=>{const copy=texture.clone();copy.repeat.set(12,12);return copy;});
+  [floorMat.map,floorMat.normalMap,floorMat.roughnessMap]=floorMaps;
+  floorMat.metalnessMap=floorMat.aoMap=floorMaps[2];
+  for(let x=-12.5;x<15;x+=5) for(let z=-12.5;z<15;z+=5) box(x,-.035,z,4.97,.08,4.97,floorMat,.02);
   // Flush landing guidance strips and recessed channels.
   for(const x of [-8,8]) {
     box(x,.006,0,.22,.012,28,dark,0);
@@ -108,9 +111,7 @@ export async function buildHangar(scene: T.Scene, renderer: T.WebGLRenderer) {
   const key=new T.DirectionalLight('#d8e9f5',3.0);key.position.set(-8,14,-9);key.castShadow=true;key.shadow.mapSize.set(2048,2048);Object.assign(key.shadow.camera,{left:-19,right:19,top:19,bottom:-19,near:1,far:55});key.shadow.bias=-.00025;key.shadow.normalBias=.035;key.shadow.radius=3;scene.add(key);
   const warm=new T.PointLight('#ffc184',95,26,2);warm.position.set(-7,6,7);scene.add(warm);
   const fill=new T.PointLight('#94c9df',85,28,2);fill.position.set(8,7,-8);scene.add(fill);
-  // shortcut: depth fog and translucent shafts approximate scattering; upgrade after GPU profiling and art review.
-  const shaftMat=new T.MeshBasicMaterial({color:'#adcbd4',transparent:true,opacity:.018,depthWrite:false,side:T.DoubleSide,blending:T.AdditiveBlending});
-  for(const x of [-7,7]) {const shaft=new T.Mesh(new T.CylinderGeometry(.4,3.8,9,24,1,true),shaftMat);shaft.position.set(x,5,0);scene.add(shaft);}
+  const frontFill=new T.DirectionalLight('#c0d5e5',1.6);frontFill.position.set(5,8,12);scene.add(frontFill);
   const dustGeo=new T.BufferGeometry(),dust=new Float32Array(420);for(let i=0;i<140;i++){dust[i*3]=(Math.random()-.5)*28;dust[i*3+1]=Math.random()*9;dust[i*3+2]=(Math.random()-.5)*28;}dustGeo.setAttribute('position',new T.BufferAttribute(dust,3));
   const motes=new T.Points(dustGeo,new T.PointsMaterial({color:'#becdd2',size:.023,transparent:true,opacity:.35,depthWrite:false}));scene.add(motes);
   // Batch static architecture by material; retain independently culled prop LODs.

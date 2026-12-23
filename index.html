@@ -4,12 +4,20 @@
   <canvas id="game" aria-label="아스테리온 3인칭 검술 전투"></canvas>
   <div id="vignette"></div><div id="hurt"></div>
   <header><div class="insignia">A<span> / </span>07</div><div class="location">ASTERION<span>ORBITAL RESEARCH STATION</span></div><div class="sector">HANGAR 07<i></i> SEALED</div></header>
-  <section id="opponent"><div><span>격납고 파수병</span><small id="enemy-state">대기</small></div><div class="bar enemy"><i id="enemy-hp"></i></div><div class="posture"><i id="enemy-posture"></i></div></section>
+  <section id="opponent"><div><span id="enemy-name">격납고 파수병</span><small id="enemy-state">대기</small></div><div class="bar enemy"><i id="enemy-hp"></i></div><div class="posture"><i id="enemy-posture"></i></div><p id="enemy-count"></p></section>
+  <aside id="squad" aria-label="상대 편성"><p>상대 편성 <span>T · 대상 전환</span></p></aside>
   <div id="reticle">·</div><div id="lock-marker"></div>
   <div id="message" role="status" aria-live="polite"></div>
-  <footer><div id="vitals"><div class="pilot"><span>01</span> 아스테리온 요원 <em id="style-name">BALANCED</em> <small id="hp-text">100</small></div><div class="bar"><i id="hp"></i></div><div class="stamina"><i id="stamina"></i></div>
+  <footer><div id="vitals"><div class="pilot"><span>01</span> <strong id="pilot-name">아스테리온</strong> <em id="style-name">BALANCED</em> <small id="hp-text">100</small></div><div class="bar"><i id="hp"></i></div><div class="stamina"><i id="stamina"></i></div>
     <div id="force-panel"><div class="force-label"><span>포스 <strong id="force-text">100</strong></span><span id="force-status">충만</span></div><div id="force-meter" role="progressbar" aria-label="포스" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><i id="force"></i></div><div class="force-skill"><b>F</b> 섬광 연참 <span>45</span></div></div>
-  </div><div id="hints"><span><b>LMB</b> 검격 / 길게 충전</span><span><b>RMB</b> 방어 / 패링</span><span><b>Q</b> 회피</span><span><b>E</b> 강공격</span><span><b>C</b> 스타일</span><span><b>Tab</b> 대상 고정</span></div><div id="performance">WEBGL 2</div></footer>
-  <section id="overlay"><div class="opening"><p class="eyebrow">ORBITAL RESEARCH STATION / 07</p><h1>ASTERION</h1><div class="rule"></div><p class="subtitle">고요가 끝나는 순간.</p><p class="description">검의 궤적을 읽고, 충돌 직전에 받아치세요.<br>F · 포스 45로 섬광 연참. 사용을 멈추면 자동 회복.</p><button id="start" disabled>격납고 준비 중 <span>…</span></button><p id="loading" role="status">캐릭터와 환경을 불러오는 중</p><div class="controls"><span><b>W A S D</b> 이동</span><span><b>Shift</b> 달리기</span><span><b>Space</b> 점프</span><span><b>Esc</b> 일시정지</span></div></div><div class="phase">PHASE 01 <span>ONE ROOM. ONE DUEL.</span></div></section>
+  </div><div id="hints"><span><b>LMB</b> 검격 / 길게 충전</span><span><b>RMB</b> 방어 / 패링</span><span><b>Q</b> 회피</span><span><b>E</b> 강공격</span><span><b>C</b> 스타일</span><span><b>Tab</b> 대상 고정</span><span><b>T</b> 대상 전환</span></div><div id="performance">WEBGL 2</div></footer>
+  <section id="overlay"><div class="opening"><p class="eyebrow">ORBITAL RESEARCH STATION / 07</p><h1>ASTERION</h1><div class="rule"></div><p class="subtitle">당신의 검술, 당신의 전장.</p><p class="description">무기와 특성을 선택하고 포위망을 돌파하세요.<br>F · 포스 45로 섬광 연참. 사용을 멈추면 자동 회복.</p>
+    <fieldset id="loadout" disabled><legend>출격 편성</legend>
+      <label for="character">내 요원</label><select id="character" aria-describedby="character-trait character-stats"></select>
+      <p id="character-trait"></p><p id="character-stats"></p>
+      <div class="battle-options"><label>전투 규모<select id="encounter"><option value="1">1 대 1 · 결투</option><option value="2">1 대 2 · 협공</option><option value="3">1 대 3 · 포위전</option></select></label><label>선봉 상대<select id="rival"></select></label></div>
+      <p class="setup-note">다수전에는 서로 다른 요원이 합류합니다. 편성 변경 시 전투가 초기화됩니다.</p>
+    </fieldset>
+    <button id="start" disabled>격납고 준비 중 <span>…</span></button><p id="loading" role="status">캐릭터와 환경을 불러오는 중</p><div class="controls"><span><b>W A S D</b> 이동</span><span><b>Shift</b> 달리기</span><span><b>Space</b> 점프</span><span><b>Esc</b> 일시정지</span></div></div><div class="phase">HANGAR 07 <span>CHOOSE YOUR FIGHT.</span></div></section>
   <script type="module" src="/src/main.ts"></script>
 </body></html>

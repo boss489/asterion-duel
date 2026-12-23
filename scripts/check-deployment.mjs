@@ -14,8 +14,14 @@ try{
   const response=await page.goto(url);assert.equal(response.status(),200);
   await page.waitForFunction(()=>!document.querySelector('#start').disabled,null,{timeout:60000});
   assert.equal(await page.evaluate(()=>typeof window.__asterion),'undefined');report.checks.productionBundle=true;
-  for(const asset of ['operative.glb','hangar.hdr','metal-diff.jpg','metal-normal.jpg','metal-arm.jpg'])assert.ok(report.assets.includes(new URL('assets/'+asset,url).href),asset);
+  for(const asset of ['roster.glb','hangar.hdr','metal-diff.jpg','metal-normal.jpg','metal-arm.jpg'])assert.ok(report.assets.includes(new URL('assets/'+asset,url).href),asset);
   report.checks.assetBase=true;
+  for(const [id,hp] of [['asterion',100],['nyx',85],['bastion',140],['iris',90]]){
+    await page.selectOption('#character',id);
+    assert.equal(await page.locator('#hp-text').textContent(),`${hp} / ${hp}`);
+  }
+  await page.selectOption('#character','bastion');await page.selectOption('#rival','iris');await page.selectOption('#encounter','3');
+  assert.equal(await page.locator('#enemy-count').textContent(),'남은 적 3 / 3');report.checks.rosterAndEncounter=true;
   await page.click('#start');await page.waitForFunction(()=>document.body.classList.contains('playing'));
   await page.keyboard.press('KeyF');await page.waitForFunction(()=>document.querySelector('#force-text').textContent==='55');
   await page.waitForTimeout(300);assert.match(await page.locator('#force-status').textContent(),/연참/);report.checks.forceInput=true;

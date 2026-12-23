@@ -37,7 +37,7 @@ export class CombatDebug {
     window.addEventListener('keydown',e=>{if(e.code==='F2'){e.preventDefault();this.panel.hidden=!this.panel.hidden;if(!this.panel.hidden)document.exitPointerLock();}if(!this.panel.hidden&&e.code==='Period'){e.preventDefault();this.paused=true;this.advance(1/60);}});
   }
   private prepare(){
-    const {player,enemy,reset,show,setAI}=this.context;const style=player.style;reset();player.reset(0,0,0);player.setStyle(style);enemy.root.visible=false;show();setAI(false);
+    const {player,fighters,reset,show,setAI}=this.context;const style=player.style;reset();player.reset(0,0,0);player.setStyle(style);fighters.filter(f=>f.enemy).forEach(f=>f.root.visible=false);show();setAI(false);
     this.preview=true;this.paused=false;this.advance(.4);this.trailCount=0;this.freeCamera=true;this.controls.enabled=true;this.view('front');
   }
   playAttack(index:number){if(!ATTACKS[index])throw new RangeError('Unknown attack');this.prepare();this.context.player.beginAttack(index);if(index===10){this.context.player.grounded=false;this.context.player.vertical=6.5;}}
@@ -64,7 +64,8 @@ export class CombatDebug {
     if(this.preview&&!this.paused)this.advance(dt*(this.slow?.25:1));
     this.controls.enabled=this.freeCamera;if(this.freeCamera)this.controls.update();
     this.trajectory.visible=this.showTrajectory;
-    if(this.volumes.visible){let i=0;for(const f of this.context.fighters){for(const box of [...f.hurtboxes,{segment:f.blade,radius:.035}]){const m=this.capsules[i++];m.position.copy(box.segment.a).lerp(box.segment.b,.5);this.scratch.subVectors(box.segment.b,box.segment.a);m.scale.set(box.radius,this.scratch.length()*.5+box.radius,box.radius);m.quaternion.setFromUnitVectors(this.up,this.scratch.normalize());}}}
+    this.skeletons.forEach((helper,i)=>{helper.visible=(this.panel.querySelector('[data-bones]') as HTMLInputElement).checked&&this.context.fighters[i].root.visible;});
+    if(this.volumes.visible){let i=0;for(const f of this.context.fighters){for(const box of [...f.hurtboxes,{segment:f.blade,radius:f.character.bladeWidth/2}]){const m=this.capsules[i++];m.visible=f.root.visible;m.position.copy(box.segment.a).lerp(box.segment.b,.5);this.scratch.subVectors(box.segment.b,box.segment.a);m.scale.set(box.radius,this.scratch.length()*.5+box.radius,box.radius);m.quaternion.setFromUnitVectors(this.up,this.scratch.normalize());}}}
     if(!this.panel.hidden){const p=this.context.player;this.status.textContent=`${p.style} · ${p.state} / ${p.phase}\n${p.spec.name} · COMBO ${p.combo+1}/5\n${p.time.toFixed(3)} s · 검 ${p.bladeSpeed.toFixed(1)} m/s\n그립 ${(p.gripError*1000).toFixed(1)} mm\n발 ${p.footLocked.map(v=>v?'LOCK':'STEP').join(' / ')}`;}
   }
 }

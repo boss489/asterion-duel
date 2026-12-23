@@ -21,12 +21,12 @@ test('force is charged once on activation, works with empty stamina, and rejects
 test('all styles automatically link three full-body strikes with reachable hands and feet',()=>{
   for(const style of Object.keys(STYLES) as Style[]){
     const f=fighter();f.setStyle(style);f.pose(.4);f.stamina=0;f.useForce();const attacks=[f.attackIndex];let serial=f.attackSerial;
-    for(let i=0;i<300&&f.state==='attack';i++){
+    for(let i=0;i<480&&f.state==='attack';i++){
       f.tick(1/120);f.pos.add(f.rootDelta);f.pose(1/120);
       if(f.attackSerial!==serial){attacks.push(f.attackIndex);serial=f.attackSerial;}
       assert.ok(Math.max(...f.footError)<.005,style+' feet');assert.ok(f.gripError<.002,style+' grip');assert.equal(f.force,55);
     }
-    assert.deepEqual(attacks,[0,1,12]);assert.equal(f.combo,2);assert.equal(f.state,'idle');assert.equal(f.forceActive,false);assert.equal(f.stamina,0);
+    assert.deepEqual(attacks,[24,25,26]);assert.equal(f.combo,2);assert.equal(f.state,'idle');assert.equal(f.forceActive,false);assert.equal(f.stamina,0);
     assert.equal(f.damage,Math.round(f.spec.damage*STYLES[style].damage));
   }
 });
