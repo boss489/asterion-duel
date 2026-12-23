@@ -26,6 +26,7 @@ export class Fighter {
   glow:T.PointLight;attackSerial=0;flash=0;enemy:boolean;
   style:Style='BALANCED';attackIndex=0;attackFacing=0;guardIndex=8;stanceOverride=-1;guardOverride=-1;opponent?:Fighter;
   reaction='abdomen';reactionStrength=0;reactionDirection=new T.Vector3();recoil=0;riposte=0;dodgeCounter=0;
+  blockRecovery=0;private blockDuration=0;private blockEntry=createPose();
   elapsed=0;charge=0;bladeSpeed=0;bladeVelocity=new T.Vector3();hiltVelocity=new T.Vector3();rootDelta=new T.Vector3();motionScale=1;guardBroken=false;staggerDuration=.48;
   personality={aggression:.55,defense:.6,reaction:.22};
   footLocked=[false,false];footError=[0,0];gripError=0;animationLOD=false;footsteps=0;
@@ -36,6 +37,7 @@ export class Fighter {
   private footRotation:T.Quaternion[]=[];
   private feet=Array.from({length:2},()=>({anchor:new T.Vector3(),from:new T.Vector3(),target:new T.Vector3(),progress:1,duration:.25,lift:.12,locomotion:false,initialized:false,swinging:false,yaw:0}));
   private lastPosition=new T.Vector3();private travelVelocity=new T.Vector3();private nextFoot=1;private wasWalking=false;private footAttack=-1;private attackStep=0;private transition=1;private poseBudget=0;
+  private wasGrounded=true;private landing=0;
   constructor(gltf:GLTF,enemy:boolean,scene:T.Scene){
     this.enemy=enemy;
     this.model=clone(gltf.scene) as T.Group;this.model.scale.setScalar(1.02);this.root.add(this.model);scene.add(this.root);
@@ -128,8 +130,9 @@ export class Fighter {
   get spec(){return ATTACKS[this.attackIndex];}
   get forceActive(){return this.state==='attack'&&this.forceStep>=0;}
   get attackRate(){return STYLES[this.style].speed*this.character.speed*(this.forceActive?1.18:1);}
+  get attackMoveSpeed(){return this.spec.heavy?.55:this.spec.id==='dash'?2.1:1.45;}
   get active(){return this.state==='attack'&&activeAttack(this.time,this.attackIndex)&&!this.connected;}
-  get phase(){return this.state==='attack'?PHASES[phaseAt(this.attackIndex,this.time)]:this.state;}
+  get phase(){return this.blockRecovery>0?'rebound':this.state==='attack'?PHASES[phaseAt(this.attackIndex,this.time)]:this.state;}
   get damage(){return Math.round(this.spec.damage*STYLES[this.style].damage*this.character.damage*(this.forceActive?1.25:1));}
   setStyle(style:Style){if(!STYLES[style]||style===this.style)return;blendPose(this.styleEntry,this.poseState,this.poseState,0);this.style=style;this.transition=0;}
   setInput(input:AttackInput){this.buffered={...input};}
@@ -148,8 +151,8 @@ export class Fighter {
   beginAttack(index=this.attackIndex,forceStep=-1){
     const spec=ATTACKS[index];if(!spec||(forceStep<0&&this.stamina<spec.cost))return false;
     this.forceStep=forceStep;this.attackIndex=index;this.attackFacing=this.root.rotation.y;if(forceStep<0)this.stamina-=spec.cost;
-    this.entry=structuredClone(this.poseState);this.state='attack';this.time=0;
-    this.velocity.clampLength(0,.65);
+    this.entry=structuredClone(this.poseState);this.state='attack';this.time=0;this.blockRecovery=0;
+    this.velocity.clampLength(0,this.attackMoveSpeed*this.mobility);
     this.connected=false;this.hitTargets.clear();this.terrainHit=false;this.queued=false;this.attackSerial++;this.riposte=this.dodgeCounter=0;
     this.motionScale=this.opponent?T.MathUtils.clamp((this.pos.distanceTo(this.opponent.pos)-.95)/1.2,.25,1):1;return true;
   }
@@ -168,6 +171,7 @@ export class Fighter {
   tick(dt:number){
     this.elapsed+=dt;this.guardTime+=dt;this.cooldown-=dt;this.decision-=dt;this.flash=Math.max(0,this.flash-dt);
     this.riposte=Math.max(0,this.riposte-dt);this.dodgeCounter=Math.max(0,this.dodgeCounter-dt);this.recoil=Math.max(0,this.recoil-dt*3);
+    this.blockRecovery=Math.max(0,this.blockRecovery-dt);
     this.transition=Math.min(1,this.transition+dt*3);this.rootDelta.set(0,0,0);
     if(this.forceActive)this.forceRecovery=2;
     else if(this.state!=='dead'){
@@ -184,14 +188,14 @@ export class Fighter {
       const link=this.spec.windup+this.spec.active+this.spec.phases[4]*.65;
       if(this.forceActive&&this.forceStep<FORCE_ATTACKS.length-1&&this.time>=link){
         this.combo++;this.beginAttack(FORCE_ATTACKS[this.forceStep+1],this.forceStep+1);
-      }else if(this.queued&&this.combo<4&&this.elapsed<=this.bufferUntil&&this.time>=link){
+      }else if(this.blockRecovery===0&&this.queued&&this.combo<4&&this.elapsed<=this.bufferUntil&&this.time>=link){
         const hasDirection=Math.abs(this.buffered.x||0)+Math.abs(this.buffered.z||0)>.2||this.buffered.heavy;
         let next=hasDirection?selectAttack(this.style,this.buffered):this.spec.next[0];
         if(!hasDirection){let best=Infinity;for(const candidate of this.spec.next){const p=POSES[ATTACKS[candidate].frames[0]];let score=0;for(let j=0;j<3;j++){score+=(p.hand[j]-this.poseState.hand[j])**2;score+=.07*((p.left[j]-this.poseState.left[j])**2+(p.right[j]-this.poseState.right[j])**2);}
           const bladeAngle=Math.atan2(Math.sin(p.blade[0]-this.poseState.blade[0]),Math.cos(p.blade[0]-this.poseState.blade[0]));score+=.018*bladeAngle*bladeAngle+.04*(p.hips[1]-this.poseState.hips[1])**2;score+=ATTACKS[candidate].style===this.style?0:.025;if(score<best){best=score;next=candidate;}}}
         if(this.stamina>=ATTACKS[next].cost){this.combo++;this.beginAttack(next);}
       }
-      if(this.state==='attack'&&this.time>=attackDuration(this.attackIndex)){this.state='idle';this.forceStep=-1;this.time=0;this.queued=false;this.cooldown=.23;}
+      if(this.state==='attack'&&this.blockRecovery===0&&this.time>=attackDuration(this.attackIndex)){this.state='idle';this.forceStep=-1;this.time=0;this.queued=false;this.cooldown=.23;}
     }
     if(this.state==='dodge'&&this.time>.46){this.state='idle';this.time=0;this.dodgeCounter=.45;}
     if(this.state==='stagger'&&this.time>this.staggerDuration){this.state='idle';this.time=0;this.guardBroken=false;}
@@ -200,18 +204,26 @@ export class Fighter {
   }
   react(direction:T.Vector3,strength:number,region='abdomen',broken=false){
     if(this.state==='dead')return;this.reactionDirection.copy(direction).applyAxisAngle(T.Object3D.DEFAULT_UP,-this.root.rotation.y);
+    this.entry=structuredClone(this.poseState);this.blockRecovery=0;
     this.reaction=region;this.reactionStrength=strength;this.guardBroken=broken;this.staggerDuration=broken?1.1:strength>.85?.68:.38;
     this.state='stagger';this.forceStep=-1;this.time=0;this.queued=false;this.connected=true;
   }
-  bind(point:T.Vector3){this.bindPoint.copy(point);this.state='bind';this.forceStep=-1;this.time=0;this.connected=true;this.queued=false;}
+  rebound(direction:T.Vector3){
+    if(this.forceActive)this.queued=false;
+    this.forceStep=-1;this.connected=true;this.recoil=0;this.blockRecovery=this.blockDuration=this.spec.heavy?.26:.18;
+    blendPose(this.blockEntry,this.poseState,this.poseState,0);this.reactionDirection.copy(direction).applyAxisAngle(T.Object3D.DEFAULT_UP,-this.root.rotation.y);
+    this.time=this.spec.windup+this.spec.active;this.rootDelta.set(0,0,0);this.attackStep=2;
+    for(const foot of this.feet)if(foot.swinging)foot.locomotion=true;
+  }
+  bind(point:T.Vector3){this.bindPoint.copy(point);this.state='bind';this.forceStep=-1;this.blockRecovery=0;this.time=0;this.connected=true;this.queued=false;}
   stagger(){this.react(this.v[0].set(-Math.sin(this.root.rotation.y),0,-Math.cos(this.root.rotation.y)),.55);}
-  die(){this.state='dead';this.forceStep=-1;this.time=0;this.queued=false;this.velocity.set(0,0,0);}
+  die(){this.state='dead';this.forceStep=-1;this.blockRecovery=0;this.time=0;this.queued=false;this.velocity.set(0,0,0);}
   reset(x:number,z:number,yaw:number){
     this.pos.set(x,.02,z);this.root.rotation.set(0,yaw,0);this.model.rotation.set(0,Math.PI,0);this.model.position.set(0,0,0);
     this.state='idle';this.time=0;this.hp=this.maxHp;this.stamina=100;this.hitTargets.clear();this.posture=0;this.velocity.set(0,0,0);this.knockback.set(0,0,0);this.rootDelta.set(0,0,0);
     this.force=100;this.forceRecovery=0;this.forceStep=-1;
-    this.vertical=0;this.grounded=true;this.combo=0;this.attackIndex=0;this.queued=this.connected=this.terrainHit=false;this.attackSerial=0;this.cooldown=1.2;this.decision=0;this.guardTime=99;this.guardReleased=true;this.ai='Approach';this.flash=0;
-    this.riposte=this.dodgeCounter=this.recoil=this.charge=0;this.guardBroken=false;this.guardOverride=this.stanceOverride=-1;this.style=this.character.style;this.transition=1;this.elapsed=0;
+    this.vertical=0;this.grounded=this.wasGrounded=true;this.landing=0;this.combo=0;this.attackIndex=0;this.queued=this.connected=this.terrainHit=false;this.attackSerial=0;this.cooldown=1.2;this.decision=0;this.guardTime=99;this.guardReleased=true;this.ai='Approach';this.flash=0;
+    this.riposte=this.dodgeCounter=this.recoil=this.charge=this.blockRecovery=0;this.guardBroken=false;this.guardOverride=this.stanceOverride=-1;this.style=this.character.style;this.transition=1;this.elapsed=0;
     this.poseState=structuredClone(POSES.middle);this.entry=structuredClone(this.poseState);this.lastPosition.copy(this.pos);this.travelVelocity.set(0,0,0);this.nextFoot=1;this.wasWalking=false;this.footAttack=-1;this.attackStep=0;this.footsteps=0;
     for(const foot of this.feet){foot.initialized=false;foot.swinging=false;foot.progress=1;}
     this.pose(0);this.previous.a.copy(this.blade.a);this.previous.b.copy(this.blade.b);
@@ -260,11 +272,22 @@ export class Fighter {
       sampleAttack(this.delayed,this.attackIndex,this.time+.032,this.entry);for(let j=0;j<3;j++)p.spine[j]=this.delayed.spine[j];
       sampleAttack(this.delayed,this.attackIndex,this.time+.015,this.entry);for(let j=0;j<3;j++)p.chest[j]=this.delayed.chest[j];
       sampleAttack(this.delayed,this.attackIndex,this.time-.014,this.entry);for(let j=0;j<3;j++)p.blade[j]=this.delayed.blade[j];
+      if(this.blockRecovery>0){
+        const t=1-this.blockRecovery/this.blockDuration,pulse=Math.sin(Math.PI*t);
+        blendPose(p,this.blockEntry,POSES[this.spec.frames[5]],curve(t,1));
+        p.hand[0]+=this.reactionDirection.x*.08*pulse;p.hand[2]-=.12*pulse;
+        p.blade[0]+=this.reactionDirection.x*.42*pulse;p.blade[1]+=.24*pulse;p.chest[1]+=this.reactionDirection.x*.15*pulse;
+      }
     }else{
       const distance=this.opponent?this.pos.distanceTo(this.opponent.pos):3;
       const stance=this.stanceOverride>=0?this.stanceOverride:this.character.id==='iris'&&this.style==='BALANCED'&&distance>=1.3?4:distance>4?5:this.riposte>0?4:distance<1.3?1:STYLES[this.style].stance;
       blendPose(p,POSES[STANCES[stance]],POSES[STANCES[stance]],0);
+      if(this.state==='idle'&&this.grounded){
+        const forward=this.v[0].copy(this.travelVelocity).applyAxisAngle(T.Object3D.DEFAULT_UP,-this.root.rotation.y).z;
+        blendPose(p,p,POSES.runGuard,T.MathUtils.clamp((forward-2)/3,0,1));
+      }
       if(this.state==='guard'){this.chooseGuard();blendPose(p,p,POSES[GUARDS[this.guardIndex]],1);this.aimGuard(p);}
+      if((this.state==='guard'||this.state==='idle')&&this.riposte>.57){blendPose(p,p,POSES.parryCatch,curve((this.riposte-.57)/.18,1));this.guardAim=false;}
       if(this.state==='charge')blendPose(p,p,POSES.roof,curve(this.charge/.55,1));
       if(this.state==='dodge'){
         const side=this.v[0].copy(this.dodgeDir).applyAxisAngle(T.Object3D.DEFAULT_UP,-this.root.rotation.y).x;
@@ -272,6 +295,7 @@ export class Fighter {
       }
       if(this.state==='bind'){blendPose(p,p,POSES.brace,1);this.guardContact.copy(this.bindPoint);this.root.worldToLocal(this.guardContact);this.guardAim=true;}
       if(this.state==='stagger'){
+        blendPose(p,this.entry,p,curve(this.time/this.staggerDuration,1));
         const t=curve(this.time/.1,1)*(1-curve((this.time-.14)/Math.max(.1,this.staggerDuration-.14),4));
         p.center[0]+=this.reactionDirection.x*.09*t;p.center[2]+=this.reactionDirection.z*.1*t;
         p.chest[0]+=(this.reactionDirection.z*.48-this.reactionDirection.y*.25)*t;p.chest[2]-=this.reactionDirection.x*.4*t;
@@ -285,6 +309,11 @@ export class Fighter {
     if(this.state==='dead'){p.hand[1]=.25;p.hand[2]=.22;p.grip=0;p.offhand[1]=.3;}
     if(this.style==='POWER'){p.grip=1;p.left[0]+=.035;p.right[0]-=.035;p.hips[1]*=1.14;p.center[1]-=.045;}
     if(this.style==='SPEED'&&!this.spec.heavy&&this.state!=='guard'){p.grip=0;p.center[1]-=.03;}
+    if(!this.grounded&&this.state!=='dead'){
+      const tuck=T.MathUtils.clamp((this.vertical+2)/8,0,1);
+      p.left[1]=.26+.28*tuck;p.left[2]=.30;p.right[1]=.24+.12*tuck;p.right[2]=-.22;
+      p.center[1]*=.35;p.chest[0]-=.08*tuck;
+    }else if(this.landing>0&&this.state!=='dead')p.center[1]-=.13*Math.sin(Math.PI*this.landing/.22);
     if(this.recoil>0){p.hand[2]-=.12*this.recoil;p.hand[1]+=.06*this.recoil;p.chest[0]-=.22*this.recoil;p.center[1]-=.08*this.recoil;p.blade[0]+=.24*this.recoil;}
     // Only the subtle additive breathing layer is periodic; combat uses keyframes.
     const breath=Math.sin(this.elapsed*1.7)*.004+Math.sin(this.elapsed*2.37+.8)*.002;
@@ -296,11 +325,16 @@ export class Fighter {
     const foot=this.feet[index];foot.from.copy(foot.anchor);foot.target.copy(target);foot.progress=0;foot.duration=duration;foot.lift=lift;foot.locomotion=locomotion;foot.swinging=true;this.nextFoot=1-index;
   }
   private solveFeet(dt:number){
-    const recovering=this.state==='attack'&&this.attackStep>=2&&this.time>this.spec.windup+this.spec.active+this.spec.phases[4];
-    const speed=this.travelVelocity.length(),walking=speed>.18&&(['idle','guard','charge','dodge'].includes(this.state)||recovering);
+    const recovering=this.state==='attack'&&this.attackStep>=2&&this.time>this.spec.windup+this.spec.active;
+    const speed=this.travelVelocity.length(),mobileAttack=this.state==='attack'&&!this.spec.heavy&&this.velocity.length()>.9;
+    const walking=speed>.18&&(['idle','guard','charge','dodge'].includes(this.state)||recovering||mobileAttack);
     const ground=this.pos.y+.13;
     const starting=walking&&!this.wasWalking;this.wasWalking=walking;
-    if(starting){const direction=this.v[0].copy(this.travelVelocity).applyAxisAngle(T.Object3D.DEFAULT_UP,-this.root.rotation.y);this.nextFoot=Math.abs(direction.x)>Math.abs(direction.z)?(direction.x>0?0:1):direction.z>0?1:0;}
+    if(starting&&!recovering){
+      const direction=this.v[0].copy(this.travelVelocity);
+      if(mobileAttack)direction.copy(this.velocity).add(this.v[1].set(this.spec.move[0],0,this.spec.move[1]).multiplyScalar(this.motionScale/.3).applyAxisAngle(T.Object3D.DEFAULT_UP,this.root.rotation.y));
+      direction.applyAxisAngle(T.Object3D.DEFAULT_UP,-this.root.rotation.y);this.nextFoot=Math.abs(direction.x)>Math.abs(direction.z)?(direction.x>0?0:1):direction.z>0?1:0;
+    }
     for(let i=0;i<2;i++){
       const foot=this.feet[i];
       if(!foot.initialized){foot.anchor.fromArray(i===0?this.poseState.left:this.poseState.right);foot.anchor.y=.13;this.root.localToWorld(foot.anchor);foot.initialized=true;foot.yaw=this.root.rotation.y;}
@@ -310,9 +344,10 @@ export class Fighter {
       // Complete a step already in flight instead of dropping the foot at combo links.
       for(const foot of this.feet)if(foot.swinging)foot.locomotion=true;
     }
+    if(mobileAttack)for(const foot of this.feet)if(foot.swinging)foot.locomotion=true;
     // A planted support foot must finish carrying the body before the other lifts.
     if(this.grounded&&!this.feet.some(f=>f.swinging)){
-      if(this.state==='attack'&&this.attackStep<2){
+      if(this.state==='attack'&&!mobileAttack&&this.attackStep<2){
         const a=this.spec,contact=POSES[a.frames[3]],lead=contact.left[2]>contact.right[2]?0:1,plantAt=a.windup-a.phases[2];
         const liftAt=this.attackStep===0?a.phases[0]*.35:plantAt+.045;
         if(this.time>=liftAt){
@@ -325,14 +360,15 @@ export class Fighter {
           target.addScaledVector(this.velocity,Math.max(0,(landAt-this.time)/this.attackRate));
           this.startStep(index,target,Math.max(.12,(landAt-this.time)/this.attackRate),this.attackStep===0?(a.heavy?.18:.14):.09);this.attackStep++;
         }
-      }else if(this.state!=='attack'||recovering){
-        const duration=starting?Math.min(.25,.45/speed):T.MathUtils.clamp(.34-speed*.037,.17,.32);
+      }else if(this.state!=='attack'||recovering||mobileAttack){
+        const duration=mobileAttack?.18:starting?Math.min(.25,.45/speed):T.MathUtils.clamp(.34-speed*.037,.17,.32);
         let index=this.nextFoot;
         const target=this.v[0];
         if(walking){
           // Predict the landing point; only early swing may adapt to acceleration.
           target.set(index===0?.19:-.19,.13,0);this.root.localToWorld(target);
-          target.addScaledVector(this.travelVelocity,duration*1.5);
+          target.addScaledVector(mobileAttack?this.velocity:this.travelVelocity,duration*1.5);
+          if(mobileAttack)target.add(this.v[1].set(this.spec.move[0],0,this.spec.move[1]).multiplyScalar((motionProgress(this.time+duration*1.5*this.attackRate,this.attackIndex)-motionProgress(this.time,this.attackIndex))*this.motionScale).applyAxisAngle(T.Object3D.DEFAULT_UP,this.root.rotation.y));
           this.startStep(index,target,duration,speed>4?.20:speed>2?.15:.10,true);
         }else{
           let error=.20;
@@ -350,6 +386,12 @@ export class Fighter {
     for(let i=0;i<2;i++){
       const side=i===0?'Left':'Right',foot=this.feet[i],coords=i===0?this.poseState.left:this.poseState.right;
       if(foot.swinging){
+        if(this.grounded&&speed>.18){
+          // Land sooner when acceleration is about to pull the support leg out of reach.
+          const support=this.bonePos(i===0?'RightUpLeg':'LeftUpLeg',this.v[0]).sub(this.feet[1-i].anchor).setY(0);
+          const away=this.travelVelocity.dot(support)/Math.max(.001,support.length());
+          if(away>0)foot.duration=Math.min(foot.duration,Math.max(.05,(.6-support.length())/away)/Math.max(.01,1-foot.progress));
+        }
         if(this.state==='attack'&&!foot.locomotion&&foot.progress<.7){
           const remaining=(1-foot.progress)*foot.duration,landAt=this.time+remaining*this.attackRate;
           const end=POSES[this.spec.frames[this.attackStep===1?3:5]],landing=this.v[0].fromArray(i===0?end.left:end.right);
@@ -361,7 +403,9 @@ export class Fighter {
           foot.duration=T.MathUtils.damp(foot.duration,Math.min(foot.duration,T.MathUtils.clamp(.34-speed*.037,.17,.32)),18,dt);
           foot.lift=T.MathUtils.damp(foot.lift,speed>4?.20:speed>2?.15:.10,18,dt);
           const landing=this.v[0].set(i===0?.19:-.19,.13,0);this.root.localToWorld(landing);
-          landing.addScaledVector(this.travelVelocity,foot.duration*(1.5-foot.progress));
+          const remaining=foot.duration*(1.5-foot.progress);
+          landing.addScaledVector(mobileAttack?this.velocity:this.travelVelocity,remaining);
+          if(mobileAttack)landing.add(this.v[1].set(this.spec.move[0],0,this.spec.move[1]).multiplyScalar((motionProgress(this.time+remaining*this.attackRate,this.attackIndex)-motionProgress(this.time,this.attackIndex))*this.motionScale).applyAxisAngle(T.Object3D.DEFAULT_UP,this.root.rotation.y));
           foot.target.lerp(landing,1-Math.exp(-dt*22));
         }
         foot.progress=Math.min(1,foot.progress+dt/foot.duration);
@@ -432,6 +476,8 @@ export class Fighter {
   pose(dt:number){
     if(dt>0&&this.animationLOD&&this.state==='idle'){this.poseBudget+=dt;if(this.poseBudget<1/30)return;dt=this.poseBudget;}
     else dt+=this.poseBudget;this.poseBudget=0;
+    if(this.grounded&&!this.wasGrounded)this.landing=.22;
+    this.wasGrounded=this.grounded;this.landing=Math.max(0,this.landing-dt);
     this.previous.a.copy(this.blade.a);this.previous.b.copy(this.blade.b);
     if(dt>0)this.travelVelocity.subVectors(this.pos,this.lastPosition).setY(0).multiplyScalar(1/dt);
     this.lastPosition.copy(this.pos);
@@ -441,7 +487,7 @@ export class Fighter {
     blendPose(this.poseState,this.poseState,this.targetPose(),dt===0?1:1-Math.exp(-dt*(this.state==='attack'?45:this.state==='guard'?42:18)));
     const p=this.poseState;
     this.model.position.set(p.center[0],p.center[1],p.center[2]);
-    const walking=this.travelVelocity.length()>.18&&['idle','guard','charge'].includes(this.state);
+    const speed=this.travelVelocity.length(),walking=this.grounded&&speed>.18&&(['idle','guard','charge'].includes(this.state)||(this.state==='attack'&&!this.spec.heavy&&this.velocity.length()>.9));
     if(walking){
       const swing=this.feet.findIndex(f=>f.swinging),support=swing===0?-1:1,t=swing<0?0:this.feet[swing].progress;
       const weight=16*t*t*(1-t)*(1-t),pace=Math.min(1,this.travelVelocity.length()/2);
@@ -454,6 +500,9 @@ export class Fighter {
       const left=this.root.worldToLocal(this.v[0].copy(this.feet[0].anchor)),right=this.root.worldToLocal(this.v[1].copy(this.feet[1].anchor));
       const stride=T.MathUtils.clamp(left.z-right.z,-.8,.8);
       this.rotateJoint('Hips',[0,stride*.16,0]);this.rotateJoint('Spine2',[.025,-stride*.13,0]);
+      const travel=this.v[2].copy(this.travelVelocity).applyAxisAngle(T.Object3D.DEFAULT_UP,-this.root.rotation.y);
+      const turn=T.MathUtils.clamp(travel.x/3,-1,1);
+      this.rotateJoint('Hips',[0,turn*.25,-turn*.06]);this.rotateJoint('Spine2',[Math.min(.08,speed*.015),-turn*.16,turn*.04]);
     }
     this.rotateJoint('RightShoulder',[0,p.chest[1]*.22,-p.blade[1]*.06]);this.rotateJoint('LeftShoulder',[0,p.chest[1]*.18,p.blade[1]*.04]);
     if(this.state!=='dead')this.solveFeet(dt);

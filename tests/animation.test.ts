@@ -5,6 +5,7 @@ import {loadRig} from './rig-fixture.ts';
 import {Fighter} from '../src/fighter.ts';
 import {ATTACKS,GUARDS,STANCES,STYLES,POSES,selectAttack,attackDuration,sampleAttack,createPose,type Style} from '../src/moves.ts';
 import {closestSegments} from '../src/collision.ts';
+import {CHARACTERS} from '../src/characters.ts';
 const gltf=await loadRig();
 function fighter(){const f=new Fighter(gltf,false,new Scene());f.reset(0,0,0);return f;}
 function advance(f:Fighter,dt=1/120){f.tick(dt);f.pos.add(f.rootDelta);f.pose(dt);}
@@ -167,11 +168,23 @@ test('accelerating from rest and braking keeps the first support leg within reac
 
 test('moving attacks keep their support foot within reach throughout wind-up and recovery',()=>{
   const f=fighter();
-  for(let index=0;index<ATTACKS.length;index++){
-    f.reset(0,0,0);f.setStyle(ATTACKS[index].style);f.velocity.z=3.25;f.beginAttack(index);
+  for(const character of CHARACTERS)for(let index=0;index<ATTACKS.length;index++)for(const [x,z] of [[0,1],[1,0],[0,-1],[-1,0]]){
+    if(character.id!=='asterion'&&index!==15&&index!==23)continue;
+    f.setCharacter(character);
+    f.reset(0,0,0);f.setStyle(ATTACKS[index].style);f.velocity.set(x*3.25,0,z*3.25);f.beginAttack(index);
     for(let i=0;i<(attackDuration(index)/f.attackRate+.5)*120;i++){
-      f.tick(1/120);f.velocity.z+=((f.state==='attack'?.55:3.25)-f.velocity.z)*(1-Math.exp(-11/120));f.pos.add(f.rootDelta).addScaledVector(f.velocity,1/120);f.pose(1/120);
-      assert.ok(Math.max(...f.footError)<.002,`moving attack ${index}: ${f.footError}`);
+      f.tick(1/120);const speed=f.state==='attack'?f.attackMoveSpeed*f.mobility:3.25;
+      f.velocity.lerp(new Vector3(x*speed,0,z*speed),1-Math.exp(-11/120));f.pos.add(f.rootDelta).addScaledVector(f.velocity,1/120);f.pose(1/120);
+      assert.ok(f.footLocked.some(Boolean));assert.ok(Math.max(...f.footError)<.002,`${character.id} moving attack ${index} direction ${x},${z}: ${f.footError}`);
     }
   }
+});
+test('jump gathers the legs on ascent, extends them before landing and settles back to guard height',()=>{
+  const f=fighter();f.grounded=false;f.pos.y=1;f.vertical=5;
+  for(let i=0;i<30;i++)f.pose(1/120);const gathered=f.bonePos('LeftFoot').y-f.pos.y;
+  assert.ok(f.footLocked.every(v=>!v));f.vertical=-5;
+  for(let i=0;i<30;i++)f.pose(1/120);assert.ok(gathered-(f.bonePos('LeftFoot').y-f.pos.y)>.12);
+  f.pos.y=.02;f.grounded=true;f.vertical=0;let lowest=Infinity;
+  for(let i=0;i<60;i++){advance(f);lowest=Math.min(lowest,f.model.position.y);assert.ok(Math.max(...f.footError)<.002);}
+  assert.ok(f.model.position.y-lowest>.05,'landing must absorb weight then recover');assert.ok(f.footLocked.every(Boolean));
 });

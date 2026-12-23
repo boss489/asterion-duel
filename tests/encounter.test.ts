@@ -39,7 +39,7 @@ function encounter(){
     const characterSelect={value:'bastion'},rivalSelect={value:'iris'},encounterSelect={value:'3'};
     ${extracted.join('\n')}
     reset();
-    return {player,enemies,fighters,world,bodies,stats,step,reset,action,hud,keys,characterSelect,rivalSelect,encounterSelect,get target(){return target;},get finished(){return finished;},get title(){return $('.subtitle').textContent;},enableAI:()=>aiEnabled=true,elements};
+    return {player,enemies,fighters,world,bodies,stats,step,reset,action,hud,keys,characterSelect,rivalSelect,encounterSelect,get target(){return target;},get finished(){return finished;},get title(){return $('.subtitle').textContent;},enableAI:()=>aiEnabled=true,setGuard:value=>mouseGuard=value,elements};
   `;
   return new Function('T','RAPIER','CHARACTERS','FORCE_COST','resolveStrike','effects','sound','fighters','tactics',ts.transpileModule(code,{compilerOptions:{target:ts.ScriptTarget.ES2022}}).outputText)(T,RAPIER,CHARACTERS,FORCE_COST,resolveStrike,new Effects(scene,4),new Sound(),fighters,Array.from({length:3},()=>new TacticalAI(random)));
 }
@@ -77,4 +77,27 @@ test('30 seconds of actual 1v3 simulation produces attacks without friendly fire
   assert.ok(maxAttackers<=2);assert.ok(g.stats.enemyHits>0);
   for(const f of g.enemies){assert.ok(f.attackSerial>0,f.character.id);assert.equal(f.hp,f.maxHp);assert.ok(f.pos.toArray().every(Number.isFinite));assert.ok(Math.abs(f.pos.x)<15&&Math.abs(f.pos.z)<15);}
   assert.ok(minSpacing>.55,String(minSpacing));g.world.free();
+});
+
+test('held guard follows a three-strike chain with actual movement and knockback',()=>{
+  const g=encounter();g.characterSelect.value=g.rivalSelect.value='asterion';g.encounterSelect.value='1';g.reset();
+  const enemy=g.enemies[0];g.player.reset(0,0,0);enemy.reset(0,1.65,Math.PI);
+  for(let i=0;i<2;i++){const f=g.fighters[i];g.bodies[i].body.setTranslation({x:f.pos.x,y:.94,z:f.pos.z},true);g.bodies[i].body.setNextKinematicTranslation({x:f.pos.x,y:.94,z:f.pos.z});}
+  g.world.step();g.setGuard(true);g.player.guard(true);g.player.guardTime=1;enemy.beginAttack(0);
+  for(let i=0;i<480;i++){
+    if(enemy.state==='attack'&&enemy.time>.1&&enemy.combo<2)enemy.attack();g.step(1/120);
+    assert.equal(g.player.hp,100,`frame ${i}, attack ${enemy.attackIndex}, time ${enemy.time}, blade ${JSON.stringify(enemy.blade)}, guard ${JSON.stringify(g.player.blade)}`);
+  }
+  assert.equal(g.stats.blocks+g.stats.deflects,3);assert.equal(enemy.attackSerial,3);g.world.free();
+});
+test('actual movement keeps light slashes mobile, heavy slashes planted, and brakes after release',()=>{
+  const g=encounter();g.characterSelect.value='asterion';g.encounterSelect.value='1';const distances=[];
+  for(const index of [0,14]){
+    g.reset();const start=g.player.pos.clone();g.player.beginAttack(index);g.keys.add('KeyD');
+    for(let i=0;i<40;i++)g.step(1/120);
+    distances.push(g.player.pos.x-start.x);assert.equal(g.player.state,'attack');
+    g.keys.clear();for(let i=0;i<120;i++)g.step(1/120);
+    assert.ok(g.player.velocity.length()<.001);assert.ok(Math.max(...g.player.footError)<.002);
+  }
+  assert.ok(distances[0]>.3);assert.ok(distances[0]>distances[1]*2);g.world.free();
 });

@@ -38,7 +38,7 @@ export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.Wor
         defender.stamina=Math.max(0,defender.stamina-(heavy?24:12)*defender.character.guardCost);defender.posture=Math.min(100,defender.posture+(heavy?38:20)*defender.character.guardCost);
         const guardBroken=defender.stamina<=0||defender.posture>=100;
         defender.knockback.subVectors(defender.pos,attacker.pos).setY(0).normalize().multiplyScalar(heavy?3:1.2);
-        attacker.react(direction.clone().negate(),heavy?.55:.38,'right-shoulder');
+        attacker.rebound(direction.clone().negate());
         if(guardBroken){defender.react(direction,1.2,'legs',true);defender.posture=0;}
         return {kind:defender.guardIndex===7&&!guardBroken?'deflect':'block',point,direction,guardBroken,heavy,strength};
       }

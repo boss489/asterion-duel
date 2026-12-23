@@ -132,7 +132,7 @@ async function boot(){
     keys.add(e.code);if(!e.repeat)action(e.code);
   });
   window.addEventListener('keyup',e=>keys.delete(e.code));
-  canvas.addEventListener('mousedown',e=>{if(!playing||debug?.freeCamera)return;if(document.pointerLockElement!==canvas)void canvas.requestPointerLock()?.catch(()=>{});if(e.button===0){mouseAttack=true;if(player.state==='attack')action('attack');else player.startCharge();}if(e.button===2)mouseGuard=true;});
+  canvas.addEventListener('mousedown',e=>{if(!playing||debug?.freeCamera)return;if(document.pointerLockElement!==canvas)void canvas.requestPointerLock()?.catch(()=>{});if(e.button===0){mouseAttack=true;if(player.state==='attack'||player.riposte>0)action('attack');else player.startCharge();}if(e.button===2)mouseGuard=true;});
   window.addEventListener('mouseup',e=>{if(e.button===0&&mouseAttack){mouseAttack=false;if(player.releaseCharge(attackInput()))stats.swings++;}if(e.button===2){mouseGuard=false;player.guard(false);}});
   canvas.addEventListener('contextmenu',e=>e.preventDefault());
   window.addEventListener('mousemove',e=>{if(playing&&document.pointerLockElement===canvas){yaw-=e.movementX*.0022;pitch=T.MathUtils.clamp(pitch+e.movementY*.0018,-.28,.8);}});
@@ -163,17 +163,17 @@ async function boot(){
     }
     effects.burst(point,kind==='block'||kind==='bind'||kind==='deflect'?'clash':kind,direction);
     sound.play(kind==='wall'||kind==='block'||kind==='bind'||kind==='deflect'?'clash':kind,point,impact.strength);
-    hitStop=kind==='parry'?.055:kind==='bind'?.025:Math.min(.065,.024+impact.strength*.027);shake=Math.min(.045,.018+impact.strength*.018);
+    hitStop=kind==='parry'?.055:kind==='block'||kind==='deflect'?.018:kind==='bind'?.025:kind==='hit'&&attacker.spec.id==='riposte'?.075:Math.min(.065,.024+impact.strength*.027);shake=Math.min(.045,.018+impact.strength*.018);
   }
   function step(dt:number){
     time+=dt;stats.steps++;for(const f of fighters)if(f.enabled)f.tick(dt);
     if(target.state==='dead'||!target.enabled){const next=livingEnemies().sort((a,b)=>a.pos.distanceToSquared(player.pos)-b.pos.distanceToSquared(player.pos))[0];if(next)selectTarget(next);}
     player.guard(mouseGuard);if(player.queued)player.setInput(attackInput());
-    const direction=moveDirection();const speed=(player.state==='guard'?1.2:player.state==='attack'?.55:player.state==='charge'?.65:keys.has('ShiftLeft')||keys.has('ShiftRight')?5.4:3.25)*player.mobility;
+    const direction=moveDirection();const speed=(player.state==='guard'?1.2:player.state==='attack'?player.attackMoveSpeed:player.state==='charge'?.65:keys.has('ShiftLeft')||keys.has('ShiftRight')?5.4:3.25)*player.mobility;
     const canMove=!['dead','stagger','bind'].includes(player.state);player.velocity.lerp(direction.multiplyScalar(canMove?speed:0),1-Math.exp(-dt*(direction.lengthSq()?11:16)));
     if(!['dead','stagger','bind'].includes(player.state)){
       let look=locked&&target.state!=='dead'?target.pos.clone().sub(player.pos):player.velocity.clone();
-      if(look.lengthSq()>.02){let target=Math.atan2(look.x,look.z);if(player.state==='attack'&&player.time>=player.spec.windup)target=player.attackFacing+T.MathUtils.clamp(angle(player.attackFacing,target),-.22,.22);player.root.rotation.y+=angle(player.root.rotation.y,target)*Math.min(1,dt*(player.state==='attack'?6:13));}
+      if(look.lengthSq()>.02){let target=Math.atan2(look.x,look.z);if(player.state==='attack'&&player.time>=player.spec.windup){const limit=player.spec.heavy?.22:.58;target=player.attackFacing+T.MathUtils.clamp(angle(player.attackFacing,target),-limit,limit);}player.root.rotation.y+=angle(player.root.rotation.y,target)*Math.min(1,dt*(player.state==='attack'?8:13));}
     }
     ai(dt);
     fighters.forEach((f,i)=>{
@@ -185,7 +185,9 @@ async function boot(){
       const old=body.translation();body.setNextKinematicTranslation({x:old.x+movement.x,y:old.y+movement.y,z:old.z+movement.z});f.grounded=controller.computedGrounded();
       if(f.grounded){if(!groundedBefore&&f.vertical<-2){sound.play('land',f.pos,.65);if(f===player)shake=Math.max(shake,.015);}f.vertical=-.3;}
     });
-    world.step();fighters.forEach((f,i)=>{if(!f.enabled)return;const p=bodies[i].body.translation();f.pos.set(p.x,p.y-.91,p.z);f.animationLOD=f.pos.distanceToSquared(camera.position)>22*22;const steps=f.footsteps;f.pose(dt);if(f.footsteps>steps)sound.play('step',f.pos,f.state==='attack'&&f.spec.heavy?.9:.6);});
+    world.step();fighters.forEach((f,i)=>{if(!f.enabled)return;const p=bodies[i].body.translation();f.pos.set(p.x,p.y-.91,p.z);f.animationLOD=f.pos.distanceToSquared(camera.position)>22*22;});
+    // Guards aim at this frame's attacking blade, including when the player is defending.
+    for(const guarding of [false,true])for(const f of fighters)if(f.enabled&&(f.state==='guard')===guarding){const steps=f.footsteps;f.pose(dt);if(f.footsteps>steps)sound.play('step',f.pos,f.state==='attack'&&f.spec.heavy?.9:.6);}
     for(const f of fighters)if(f.enabled&&f.state==='attack'&&f.time>=f.spec.windup&&f.time-dt*f.attackRate<f.spec.windup){const speed=f.blade.b.distanceTo(f.previous.b)/dt;sound.play('swing',f.blade.a,T.MathUtils.clamp(speed/8,.6,1.3));}
     for(const f of enemies)if(f.enabled){collision(player,f);collision(f,player);}
     if(!finished&&((player.state==='dead'&&player.time>1.5)||enemies.every(f=>!f.enabled||(f.state==='dead'&&f.time>1.5))))finish();

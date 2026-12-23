@@ -23,6 +23,7 @@ export class TacticalAI {
     const movement=this.movement.set(0,0,0);
     if(enemy.state==='attack'){
       if(seenAttack&&enemy.time<enemy.spec.phases[0]+enemy.spec.phases[1]*.6&&this.random()<dt*3){enemy.cancelAttack();enemy.guard(true);enemy.ai='Feint';enemy.decision=.4;}
+      else if(enemy.blockRecovery>0&&!enemy.queued&&enemy.combo<2&&d<reach&&enemy.stamina>30)enemy.attack({x:enemy.combo%2?-1:1});
       else if(enemy.time>enemy.spec.windup+enemy.spec.active&&enemy.combo<2&&d<reach&&enemy.stamina>30&&this.random()<dt*2.2)enemy.attack({x:enemy.strafe*.7});
     }
     if(enemy.state==='idle'){

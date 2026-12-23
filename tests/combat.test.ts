@@ -5,6 +5,7 @@ import RAPIER from '@dimforge/rapier3d-compat';
 import {loadRig} from './rig-fixture.ts';
 import {Fighter} from '../src/fighter.ts';
 import {resolveStrike} from '../src/combat.ts';
+import {TacticalAI} from '../src/ai.ts';
 import {constrainCamera} from '../src/camera.ts';
 import {ATTACKS} from '../src/collision.ts';
 await RAPIER.init();const gltf=await loadRig();
@@ -22,12 +23,33 @@ test('all three forward attacks are physically blocked without health damage',()
     assert.ok(blocked,'combo '+combo);assert.equal(b.hp,100);world.free();
   }
 });
+test('ordinary blocks visibly recover and preserve the buffered next strike without hitting through guard',()=>{
+  const {a,b,world}=duel();a.beginAttack(0);a.attack({x:1});b.guard(true);b.guardTime=1;let blocked=false;
+  for(let i=0;i<100&&!blocked;i++){a.tick(1/120);b.tick(1/120);a.pose(1/120);b.pose(1/120);blocked=resolveStrike(a,b,world)?.kind==='block';}
+  assert.ok(blocked);assert.equal(a.state,'attack');assert.equal(a.queued,true);assert.equal(a.active,false);
+  const blade=a.blade.b.clone(),serial=a.attackSerial;let distance=0,elapsed=0;
+  while(a.attackSerial===serial&&elapsed<.5){
+    a.tick(1/120);b.tick(1/120);a.pos.add(a.rootDelta);a.pose(1/120);b.pose(1/120);elapsed+=1/120;
+    distance=Math.max(distance,a.blade.b.distanceTo(blade));assert.ok(a.gripError<.003);
+    if(a.attackSerial===serial){assert.equal(a.active,false);assert.equal(resolveStrike(a,b,world),null);}
+  }
+  assert.ok(distance>.15,'blocked blade must recoil and recover');assert.ok(elapsed<.35,'ordinary block must allow the next beat');
+  assert.equal(a.attackSerial,serial+1);assert.equal(a.attackIndex,3);assert.equal(b.hp,100);world.free();
+});
+test('AI answers a held guard with a bounded three-strike chain',()=>{
+  const {a,b,world}=duel(),ai=new TacticalAI(()=>.99);a.beginAttack(0);a.decision=99;b.guard(true);b.guardTime=1;let blocks=0;
+  for(let i=0;i<300;i++){
+    a.tick(1/120);b.tick(1/120);ai.update(a,b,1/120);a.pose(1/120);b.pose(1/120);
+    if(resolveStrike(a,b,world)?.kind==='block')blocks++;
+  }
+  assert.equal(blocks,3);assert.equal(a.attackSerial,3);assert.equal(a.combo,2);assert.equal(b.hp,100);world.free();
+});
 test('late guard causes parry and stagger, not body damage',()=>{
   const {a,b,world}=duel();a.attack();let parried=false;
   for(let i=0;i<100;i++){a.tick(1/120);b.tick(1/120);if(i===32)b.guard(true);a.pose(1/120);b.pose(1/120);const hit=resolveStrike(a,b,world);if(hit?.kind==='parry'){parried=true;assert.equal(a.state,'stagger');}}
-  assert.ok(parried);assert.equal(b.hp,100);world.free();
+  assert.ok(parried);assert.equal(a.queued,false);assert.equal(a.blockRecovery,0);assert.equal(b.hp,100);world.free();
 });
-test('a real parry opens the dedicated turning riposte, which still needs blade contact and hits once',()=>{
+test('a real parry opens the compact riposte, which still needs blade contact and hits once',()=>{
   const {a,b,world}=duel();a.attack();let parried=false;
   for(let i=0;i<100&&!parried;i++){
     a.tick(1/120);b.tick(1/120);if(i===32)b.guard(true);a.pose(1/120);b.pose(1/120);
