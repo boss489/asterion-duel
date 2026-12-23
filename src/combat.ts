@@ -3,10 +3,19 @@ import {Vector3} from 'three';
 import {sweptContact} from './collision.ts';
 import type {Fighter} from './fighter.ts';
 
-export interface Impact {kind:'hit'|'block'|'clash'|'parry'|'wall'|'bind'|'deflect';point:Vector3;direction:Vector3;guardBroken?:boolean;heavy?:boolean;strength:number;region?:string}
+export interface Impact {kind:'hit'|'block'|'clash'|'evade'|'wall'|'bind'|'deflect';point:Vector3;direction:Vector3;guardBroken?:boolean;heavy?:boolean;strength:number;region?:string}
 const previous=new Vector3(),current=new Vector3(),delta=new Vector3(),sweepBall=new RAPIER.Ball(.03);
 export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.World):Impact|null {
-  if(!attacker.enabled||!defender.enabled||!attacker.active||defender.state==='dead'||attacker.hitTargets.has(defender))return null;
+  if(!attacker.enabled||!defender.enabled||defender.state==='dead'||attacker.hitTargets.has(defender))return null;
+  const evading=defender.evadeTime>0&&defender.evadeFrom===attacker&&defender.evadeSerial===attacker.attackSerial;
+  if(!attacker.active){
+    // Wait for the entire strike to clear: a late blade contact must still hurt.
+    if(evading&&attacker.state==='attack'&&!attacker.connected&&attacker.time>=attacker.spec.windup+attacker.spec.active&&defender.evadeNear){
+      attacker.whiff();defender.riposte=.75;defender.stamina=Math.min(100,defender.stamina+8);
+      return {kind:'evade',point:attacker.blade.b.clone(),direction:attacker.bladeVelocity.clone().normalize(),heavy:attacker.spec.heavy,strength:.25};
+    }
+    return null;
+  }
   const attack=attacker.spec,heavy=attack.heavy;
   const strength=Math.min(1.5,(heavy?1.05:.55)+attacker.bladeSpeed*.012);
   sweepBall.radius=attacker.character.bladeWidth/2+.005;
@@ -23,17 +32,11 @@ export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.Wor
   }
   const direction=delta.subVectors(attacker.blade.b,attacker.previous.b).normalize().clone();
   if(direction.lengthSq()<.01)direction.subVectors(defender.pos,attacker.pos).normalize();
-  if(defender.state==='guard'||defender.state==='attack'){
+  if((defender.state==='guard'||defender.state==='attack')&&defender.evadeTime===0){
     const point=sweptContact(attacker.previous,attacker.blade,defender.previous,defender.blade,.04+(attacker.character.bladeWidth+defender.character.bladeWidth)/2);
     if(point){
       const guarded=defender.state==='guard';
-      const parry=guarded&&defender.guardTime<.18&&defender.stamina>=8;
       attacker.connected=true;defender.recoil=Math.min(1.3,strength);attacker.recoil=.9;
-      if(parry){
-        attacker.react(direction.clone().negate(),1,'right-shoulder');attacker.posture=Math.min(100,attacker.posture+38);attacker.knockback.copy(direction).multiplyScalar(-1.5);
-        defender.stamina=Math.min(100,defender.stamina+8);defender.riposte=.75;defender.guardIndex=7;
-        return {kind:'parry',point,direction,heavy,strength:1.1};
-      }
       if(guarded){
         defender.stamina=Math.max(0,defender.stamina-(heavy?24:12)*defender.character.guardCost);defender.posture=Math.min(100,defender.posture+(heavy?38:20)*defender.character.guardCost);
         const guardBroken=defender.stamina<=0||defender.posture>=100;
@@ -56,7 +59,10 @@ export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.Wor
   if(defender.state==='dodge'&&defender.time>.06&&defender.time<.31)return null;
   for(const body of defender.hurtboxes){
     const point=sweptContact(attacker.previous,attacker.blade,body.previous,body.segment,body.radius+attacker.character.bladeWidth/2);
-    if(!point)continue;
+    if(!point){
+      if(evading&&!defender.evadeNear&&sweptContact(attacker.previous,attacker.blade,body.previous,body.segment,body.radius+attacker.character.bladeWidth/2+.16))defender.evadeNear=true;
+      continue;
+    }
     attacker.hitTargets.add(defender);defender.hp=Math.max(0,defender.hp-attacker.damage);defender.flash=.14;
     defender.knockback.copy(direction).setY(0).normalize().multiplyScalar(heavy?3.6:1.7);
     defender.posture=Math.min(100,defender.posture+(heavy?24:13));

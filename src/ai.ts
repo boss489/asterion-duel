@@ -24,7 +24,7 @@ export class TacticalAI {
     if(enemy.state==='attack'){
       if(seenAttack&&enemy.time<enemy.spec.phases[0]+enemy.spec.phases[1]*.6&&this.random()<dt*3){enemy.cancelAttack();enemy.guard(true);enemy.ai='Feint';enemy.decision=.4;}
       else if(enemy.blockRecovery>0&&!enemy.queued&&enemy.combo<2&&d<reach&&enemy.stamina>30)enemy.attack({x:enemy.combo%2?-1:1});
-      else if(enemy.time>enemy.spec.windup+enemy.spec.active&&enemy.combo<2&&d<reach&&enemy.stamina>30&&this.random()<dt*2.2)enemy.attack({x:enemy.strafe*.7});
+      else if(!enemy.connected&&enemy.time>enemy.spec.windup+enemy.spec.active&&enemy.combo<2&&d<reach&&enemy.stamina>30&&this.random()<dt*2.2)enemy.attack({x:enemy.strafe*.7});
     }
     if(enemy.state==='idle'){
       if(canAttack&&enemy.riposte>0&&d<reach+.2){enemy.attack();enemy.ai='Riposte';}
@@ -45,7 +45,7 @@ export class TacticalAI {
       if(Math.abs(enemy.pos.x)>12||Math.abs(enemy.pos.z)>12)movement.add(enemy.pos.clone().setY(0).normalize().multiplyScalar(-1.6));
     }else if(enemy.state==='charge'&&enemy.decision<=0){enemy.guard(true);enemy.decision=.3;}
     else if(enemy.state==='guard'){
-      enemy.ai=enemy.guardTime<.18?'Parry':'Block';movement.copy(to).multiplyScalar(d<reach-.8?-.5:0);
+      enemy.ai=enemy.evadeTime>0?'Precision evade':'Block';movement.copy(to).multiplyScalar(d<reach-.8?-.5:0);
       if(enemy.decision<=0){enemy.guard(false);enemy.cooldown=.1;}
     }else if(enemy.state==='stagger')enemy.ai='Stagger';
     movement.multiplyScalar(enemy.mobility);

@@ -101,3 +101,30 @@ test('actual movement keeps light slashes mobile, heavy slashes planted, and bra
   }
   assert.ok(distances[0]>.3);assert.ok(distances[0]>distances[1]*2);g.world.free();
 });
+test('precision evades use actual movement and keep each character rig grounded',()=>{
+  const g=encounter();g.rivalSelect.value='asterion';g.encounterSelect.value='1';
+  for(const character of CHARACTERS){
+    g.characterSelect.value=character.id;g.reset();const enemy=g.enemies[0];g.player.reset(0,0,0);enemy.reset(0,1.65,Math.PI);
+    for(let i=0;i<2;i++){const f=g.fighters[i],p={x:f.pos.x,y:.94,z:f.pos.z};g.bodies[i].body.setTranslation(p,true);g.bodies[i].body.setNextKinematicTranslation(p);}
+    g.world.step();enemy.beginAttack(0);let pressed=false;
+    for(let i=0;i<180;i++){
+      if(!pressed&&enemy.time>=enemy.spec.windup-.07){g.setGuard(true);pressed=true;}g.step(1/120);
+      assert.equal(g.player.hp,character.health,character.id);assert.ok(Math.max(...g.player.footError)<.002,character.id);assert.ok(g.player.gripError<.003,character.id);
+      if(g.stats.parries>0){assert.notEqual(enemy.state,'stagger');assert.equal(enemy.blockRecovery,0);}
+    }
+    assert.equal(g.stats.parries,1,character.id);assert.ok(g.player.pos.length()>.2,character.id);
+  }
+  g.world.free();
+});
+
+test('a precision step respects a wall and cannot turn a blocked retreat into invulnerability',()=>{
+  const g=encounter();g.characterSelect.value=g.rivalSelect.value='asterion';g.encounterSelect.value='1';g.reset();
+  const enemy=g.enemies[0];g.player.reset(0,0,0);enemy.reset(0,1.65,Math.PI);
+  for(let i=0;i<2;i++){const f=g.fighters[i],p={x:f.pos.x,y:.94,z:f.pos.z};g.bodies[i].body.setTranslation(p,true);g.bodies[i].body.setNextKinematicTranslation(p);}
+  g.world.createCollider(RAPIER.ColliderDesc.cuboid(3,2,.10).setTranslation(0,1,-.45));g.world.step();enemy.beginAttack(0);let pressed=false;
+  for(let i=0;i<120;i++){
+    if(!pressed&&enemy.time>=enemy.spec.windup-.07){g.setGuard(true);pressed=true;}g.step(1/120);
+    assert.ok(g.player.pos.z>-.08,`wall penetration: ${g.player.pos.z}`);
+  }
+  assert.equal(g.player.hp,81);assert.equal(g.stats.enemyHits,1);assert.equal(g.stats.parries,0);g.world.free();
+});

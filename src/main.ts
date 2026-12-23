@@ -151,7 +151,7 @@ async function boot(){
   function collision(attacker:Fighter,defender:Fighter){
     const impact=resolveStrike(attacker,defender,world);if(!impact)return;
     const {kind,point,direction}=impact;
-    if(kind==='parry'){stats.parries++;slowTime=.22;say('패 링');}
+    if(kind==='evade'){stats.parries++;slowTime=.16;say('간 파 회 피');}
     if(kind==='bind'){stats.binds++;say('검 맞대기',.45);}
     if(kind==='deflect'){stats.deflects++;say('흘려내기',.45);}
     if(kind==='block'){stats.blocks++;say(impact.guardBroken?'균형 붕괴':'방 어',.65);}
@@ -159,11 +159,11 @@ async function boot(){
     if(kind==='wall')stats.wallHits++;
     if(kind==='hit'){
       if(attacker===player)stats.hits++;else{stats.enemyHits++;damageFlash=.45;}
-      say(attacker===player?(attacker.spec.id==='riposte'?'패 링 반 격':impact.heavy?'연 격 적 중':'검 격 적 중'):'피 격',.65);
+      say(attacker===player?(attacker.spec.id==='riposte'?'회 피 반 격':impact.heavy?'연 격 적 중':'검 격 적 중'):'피 격',.65);
     }
-    effects.burst(point,kind==='block'||kind==='bind'||kind==='deflect'?'clash':kind,direction);
-    sound.play(kind==='wall'||kind==='block'||kind==='bind'||kind==='deflect'?'clash':kind,point,impact.strength);
-    hitStop=kind==='parry'?.055:kind==='block'||kind==='deflect'?.018:kind==='bind'?.025:kind==='hit'&&attacker.spec.id==='riposte'?.075:Math.min(.065,.024+impact.strength*.027);shake=Math.min(.045,.018+impact.strength*.018);
+    if(kind!=='evade')effects.burst(point,kind==='block'||kind==='bind'||kind==='deflect'?'clash':kind,direction);
+    sound.play(kind==='evade'?'dodge':kind==='wall'||kind==='block'||kind==='bind'||kind==='deflect'?'clash':kind,point,impact.strength);
+    hitStop=kind==='evade'?0:kind==='block'||kind==='deflect'?.018:kind==='bind'?.025:kind==='hit'&&attacker.spec.id==='riposte'?.075:Math.min(.065,.024+impact.strength*.027);shake=kind==='evade'?.005:Math.min(.045,.018+impact.strength*.018);
   }
   function step(dt:number){
     time+=dt;stats.steps++;for(const f of fighters)if(f.enabled)f.tick(dt);

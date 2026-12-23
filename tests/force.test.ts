@@ -56,15 +56,16 @@ test('a buffered ordinary finisher spends stamina and does not inherit force dam
   assert.equal(f.attackSerial,4);assert.equal(f.attackIndex,14);assert.equal(f.forceActive,false);assert.equal(f.stamina,75);assert.equal(f.damage,32);assert.equal(f.force,55);
 });
 
-test('force still needs blade contact, hits once per strike, and stops against guards, parries and walls',()=>{
-  for(const mode of ['body','distant','block','parry','wall']){
+test('force still needs blade contact, hits once per strike, and stops against guards, precision evades and walls',()=>{
+  for(const mode of ['body','distant','block','evade','wall']){
     const a=fighter(),b=fighter(),world=new RAPIER.World({x:0,y:0,z:0});b.reset(0,mode==='distant'?8:1.65,Math.PI);a.opponent=b;b.opponent=a;
     if(mode==='block'){b.guard(true);b.guardTime=1;}
     if(mode==='wall'){world.createCollider(RAPIER.ColliderDesc.cuboid(3,2,.12).setTranslation(0,1,.9));world.step();}
     a.useForce();const impacts:{kind:string;serial:number}[]=[];let guardStarted=false;
     for(let i=0;i<300;i++){
       a.tick(1/120);b.tick(1/120);
-      if(mode==='parry'&&!guardStarted&&a.time>=a.spec.windup-.035){b.guard(true);guardStarted=true;}
+      if(mode==='evade'&&!guardStarted&&a.time>=a.spec.windup-.10){b.guard(true);guardStarted=true;}
+      if(mode==='evade'){a.pos.add(a.rootDelta);b.pos.add(b.rootDelta);}
       a.pose(1/120);b.pose(1/120);const impact=resolveStrike(a,b,world);if(impact)impacts.push({kind:impact.kind,serial:a.attackSerial});
     }
     if(mode==='body'){assert.deepEqual(impacts.map(i=>i.kind),['hit','hit','hit']);assert.equal(new Set(impacts.map(i=>i.serial)).size,3);assert.equal(b.hp,28);}

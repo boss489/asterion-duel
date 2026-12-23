@@ -8,6 +8,7 @@ import {resolveStrike} from '../src/combat.ts';
 import {TacticalAI} from '../src/ai.ts';
 import {constrainCamera} from '../src/camera.ts';
 import {ATTACKS} from '../src/collision.ts';
+import {closestSegments} from '../src/collision.ts';
 await RAPIER.init();const gltf=await loadRig();
 
 function duel(){const scene=new Scene(),world=new RAPIER.World({x:0,y:-20,z:0}),a=new Fighter(gltf,false,scene),b=new Fighter(gltf,true,scene);a.reset(0,0,0);b.reset(0,1.65,Math.PI);a.opponent=b;b.opponent=a;return {a,b,world};}
@@ -44,16 +45,21 @@ test('AI answers a held guard with a bounded three-strike chain',()=>{
   }
   assert.equal(blocks,3);assert.equal(a.attackSerial,3);assert.equal(a.combo,2);assert.equal(b.hp,100);world.free();
 });
-test('late guard causes parry and stagger, not body damage',()=>{
-  const {a,b,world}=duel();a.attack();let parried=false;
-  for(let i=0;i<100;i++){a.tick(1/120);b.tick(1/120);if(i===32)b.guard(true);a.pose(1/120);b.pose(1/120);const hit=resolveStrike(a,b,world);if(hit?.kind==='parry'){parried=true;assert.equal(a.state,'stagger');}}
-  assert.ok(parried);assert.equal(a.queued,false);assert.equal(a.blockRecovery,0);assert.equal(b.hp,100);world.free();
+test('timed defence slips a real blade, rewards a near miss and leaves the attacker following through',()=>{
+  const {a,b,world}=duel();a.attack();let evades=0,minGap=Infinity;const origin=b.pos.clone();
+  for(let i=0;i<120;i++){
+    a.tick(1/120);b.tick(1/120);if(i===26)b.guard(true);a.pos.add(a.rootDelta);b.pos.add(b.rootDelta);a.pose(1/120);b.pose(1/120);
+    const impact=resolveStrike(a,b,world);
+    if(a.time>=a.spec.windup&&a.time<=a.spec.windup+a.spec.active)for(const box of b.hurtboxes)minGap=Math.min(minGap,closestSegments(a.blade,box.segment).distance-box.radius-a.character.bladeWidth/2);
+    if(impact?.kind==='evade'){evades++;assert.equal(a.state,'attack');assert.equal(a.blockRecovery,0);assert.ok(b.riposte>0);}
+  }
+  assert.equal(evades,1);assert.equal(b.hp,100);assert.ok(b.pos.distanceTo(origin)>.2);assert.ok(minGap>0&&minGap<.16,`blade clearance ${minGap}`);world.free();
 });
-test('a real parry opens the compact riposte, which still needs blade contact and hits once',()=>{
+test('a real precision evade opens the compact riposte, which still needs blade contact and hits once',()=>{
   const {a,b,world}=duel();a.attack();let parried=false;
   for(let i=0;i<100&&!parried;i++){
-    a.tick(1/120);b.tick(1/120);if(i===32)b.guard(true);a.pose(1/120);b.pose(1/120);
-    parried=resolveStrike(a,b,world)?.kind==='parry';
+    a.tick(1/120);b.tick(1/120);if(i===32)b.guard(true);a.pos.add(a.rootDelta);b.pos.add(b.rootDelta);a.pose(1/120);b.pose(1/120);
+    parried=resolveStrike(a,b,world)?.kind==='evade';
   }
   assert.ok(parried);assert.ok(b.riposte>0);assert.equal(b.hp,100);
   assert.ok(b.attack());assert.equal(b.spec.id,'riposte');assert.equal(b.spec.thrust,false);assert.equal(b.riposte,0);
@@ -67,6 +73,35 @@ test('a real parry opens the compact riposte, which still needs blade contact an
   b.reset(0,8,Math.PI);b.riposte=.75;b.attack();a.reset(0,0,0);
   for(let i=0;i<150;i++){a.tick(1/120);b.tick(1/120);a.pose(1/120);b.pose(1/120);assert.equal(resolveStrike(b,a,world),null);}
   assert.equal(a.hp,100);world.free();
+});
+test('precision defence never grants a counter for distant, early, exhausted or rear attacks',()=>{
+  for(const mode of ['distant','early','exhausted','rear']){
+    const {a,b,world}=duel();if(mode==='distant')b.reset(0,2.4,Math.PI);if(mode==='rear')b.root.rotation.y=0;
+    if(mode==='early')b.guard(true);a.attack();let evades=0;
+    for(let i=0;i<120;i++){
+      a.tick(1/120);b.tick(1/120);if(i===32){if(mode==='exhausted')b.stamina=7;b.guard(true);}
+      a.pos.add(a.rootDelta);b.pos.add(b.rootDelta);a.pose(1/120);b.pose(1/120);
+      if(resolveStrike(a,b,world)?.kind==='evade')evades++;assert.equal(b.riposte,0,mode);
+    }
+    assert.equal(evades,0,mode);world.free();
+  }
+});
+test('a blocked step, late input or later contact during a near miss still takes real blade damage',()=>{
+  for(const mode of ['blocked','late','close']){
+    const {a,b,world}=duel();if(mode==='close')b.reset(0,1.25,Math.PI);a.attack();let hits=0;
+    for(let i=0;i<120;i++){
+      a.tick(1/120);b.tick(1/120);if(i===(mode==='late'?45:32))b.guard(true);
+      a.pos.add(a.rootDelta);if(mode!=='blocked')b.pos.add(b.rootDelta);a.pose(1/120);b.pose(1/120);
+      const impact=resolveStrike(a,b,world);assert.notEqual(impact?.kind,'evade',mode);if(impact?.kind==='hit')hits++;
+    }
+    assert.equal(hits,1,mode);assert.equal(b.hp,81,mode);assert.equal(b.riposte,0);world.free();
+  }
+});
+test('holding defence cannot restart a slip, and reset removes its target and counter window',()=>{
+  const {a,b,world}=duel();a.attack();for(let i=0;i<28;i++){a.tick(1/120);a.pose(1/120);}
+  b.guard(true);assert.ok(b.evadeTime>0);b.tick(1);a.beginAttack();a.tick(.23);b.guard(true);
+  assert.equal(b.evadeTime,0);b.guard(false);b.guard(true);assert.ok(b.evadeTime>0);
+  b.reset(0,1.65,Math.PI);assert.equal(b.evadeTime,0);assert.equal(b.evadeFrom,undefined);assert.equal(b.riposte,0);world.free();
 });
 test('empty stamina breaks a held guard and cannot produce a free parry',()=>{
   const {a,b,world}=duel();a.attack();b.guard(true);b.guardTime=1;let broken=false;
@@ -92,7 +127,7 @@ test('Rapier movement slides along a wall, lands, and cannot cross the room boun
 });
 test('directional defence intercepts every actual blade path at close combat distance',()=>{
   for(let index=0;index<ATTACKS.length;index++){
-    const {a,b,world}=duel();b.pos.z=1.55;b.pose(0);a.beginAttack(index);b.guard(true);b.guardTime=1;let blocked=false;
+    const {a,b,world}=duel();b.pos.z=1.55;b.pose(0);b.guard(true);b.guardTime=1;a.beginAttack(index);let blocked=false;
     for(let i=0;i<220;i++){a.tick(1/120);b.tick(1/120);a.pos.add(a.rootDelta);a.pose(1/120);b.pose(1/120);const hit=resolveStrike(a,b,world);if(hit?.kind==='block'||hit?.kind==='deflect')blocked=true;}
     assert.ok(blocked,`attack ${index}`);assert.equal(b.hp,100,`attack ${index}`);world.free();
   }
