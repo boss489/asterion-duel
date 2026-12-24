@@ -128,3 +128,32 @@ test('a precision step respects a wall and cannot turn a blocked retreat into in
   }
   assert.equal(g.player.hp,81);assert.equal(g.stats.enemyHits,1);assert.equal(g.stats.parries,0);g.world.free();
 });
+
+test('AI follows a real guard break with one quick hit and leaves time to act again',()=>{
+  const g=encounter();g.characterSelect.value=g.rivalSelect.value='asterion';g.encounterSelect.value='1';g.reset();
+  const enemy=g.enemies[0];g.player.reset(0,0,0);enemy.reset(0,1.65,Math.PI);
+  for(let i=0;i<2;i++){const f=g.fighters[i],p={x:f.pos.x,y:.94,z:f.pos.z};g.bodies[i].body.setTranslation(p,true);g.bodies[i].body.setNextKinematicTranslation(p);}
+  g.world.step();g.setGuard(true);g.player.guard(true);g.player.guardTime=1;g.player.posture=85;enemy.beginAttack(0);enemy.decision=99;g.enableAI();
+  let brokenAt=-1,hitAt=-1,acted=false;
+  for(let i=0;i<360;i++){
+    g.step(1/120);if(g.player.guardBroken&&brokenAt<0)brokenAt=i;
+    if(g.stats.enemyHits>0&&hitAt<0){hitAt=i;assert.equal(enemy.attackIndex,12);assert.ok((hitAt-brokenAt)/120<.6,JSON.stringify({hitAt,brokenAt,serial:enemy.attackSerial,enemy:enemy.pos.toArray(),player:g.player.pos.toArray()}));}
+    if(hitAt>=0&&(g.player.state==='idle'||g.player.state==='guard')){
+      assert.ok(g.player.stamina>=24);g.setGuard(false);acted=g.player.dodge(new T.Vector3(1,0,0));break;
+    }
+  }
+  assert.ok(brokenAt>=0);assert.ok(hitAt>0);assert.equal(g.stats.enemyHits,1);assert.ok(acted);g.world.free();
+});
+
+test('all four characters take damage under sustained guard pressure and the HUD warns before breaking',()=>{
+  const g=encounter();g.encounterSelect.value='1';g.rivalSelect.value='asterion';
+  for(const character of CHARACTERS){
+    g.characterSelect.value=character.id;g.reset();g.setGuard(true);g.enableAI();let warned=false;
+    for(let i=0;i<5400&&g.player.state!=='dead';i++){
+      g.step(1/120);
+      if(g.player.posture>=70&&!g.player.guardBroken){g.hud();assert.match(g.elements.get('balance-status').textContent,/위험/);warned=true;}
+    }
+    assert.ok(warned,character.id);assert.ok(g.stats.guardBreaks>0,character.id);assert.ok(g.stats.enemyHits>0,character.id);assert.ok(g.player.hp<g.player.maxHp,character.id);
+  }
+  g.world.free();
+});

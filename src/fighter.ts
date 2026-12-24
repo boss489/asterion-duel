@@ -26,7 +26,7 @@ export class Fighter {
   glow:T.PointLight;attackSerial=0;flash=0;enemy:boolean;
   style:Style='BALANCED';attackIndex=0;attackFacing=0;guardIndex=8;stanceOverride=-1;guardOverride=-1;opponent?:Fighter;
   reaction='abdomen';reactionStrength=0;reactionDirection=new T.Vector3();recoil=0;riposte=0;dodgeCounter=0;
-  blockRecovery=0;private blockDuration=0;private blockEntry=createPose();
+  blockRecovery=0;pressureRecovery=0;counterTarget?:Fighter;private blockDuration=0;private blockEntry=createPose();
   evadeTime=0;evadeFrom?:Fighter;evadeSerial=-1;evadeNear=false;private evadeStep=new T.Vector3();private evadeSide=1;private evadeDuration=.46;
   elapsed=0;charge=0;bladeSpeed=0;bladeVelocity=new T.Vector3();hiltVelocity=new T.Vector3();rootDelta=new T.Vector3();motionScale=1;guardBroken=false;staggerDuration=.48;
   personality={aggression:.55,defense:.6,reaction:.22};
@@ -151,6 +151,7 @@ export class Fighter {
   }
   beginAttack(index=this.attackIndex,forceStep=-1){
     const spec=ATTACKS[index];if(!spec||(forceStep<0&&this.stamina<spec.cost))return false;
+    if(spec.id!=='riposte'||this.riposte<=0)this.counterTarget=undefined;
     this.forceStep=forceStep;this.attackIndex=index;this.attackFacing=this.root.rotation.y;if(forceStep<0)this.stamina-=spec.cost;
     this.entry=structuredClone(this.poseState);this.state='attack';this.time=0;this.blockRecovery=0;this.evadeTime=0;
     this.velocity.clampLength(0,this.attackMoveSpeed*this.mobility);
@@ -186,6 +187,8 @@ export class Fighter {
     this.elapsed+=dt;this.guardTime+=dt;this.cooldown-=dt;this.decision-=dt;this.flash=Math.max(0,this.flash-dt);
     this.riposte=Math.max(0,this.riposte-dt);this.dodgeCounter=Math.max(0,this.dodgeCounter-dt);this.recoil=Math.max(0,this.recoil-dt*3);
     this.blockRecovery=Math.max(0,this.blockRecovery-dt);
+    const recoveryDt=Math.max(0,dt-this.pressureRecovery);this.pressureRecovery=Math.max(0,this.pressureRecovery-dt);
+    if(this.riposte===0&&this.state!=='attack')this.counterTarget=undefined;
     this.transition=Math.min(1,this.transition+dt*3);this.rootDelta.set(0,0,0);
     if(this.evadeTime>0){
       if(this.state==='guard'||this.state==='idle'){
@@ -200,8 +203,8 @@ export class Fighter {
     }
     const before=this.time;this.time+=dt*(this.state==='attack'?this.attackRate:1);
     if(this.state==='charge')this.charge=Math.min(1.4,this.time);
-    if(!['attack','dodge','dead','charge','bind'].includes(this.state))this.stamina=Math.min(100,this.stamina+dt*(this.state==='guard'?8:24)*this.character.staminaRecovery);
-    this.posture=Math.max(0,this.posture-dt*(this.state==='guard'?4:10));
+    if(!['attack','dodge','dead','charge','bind'].includes(this.state))this.stamina=Math.min(100,this.stamina+recoveryDt*(this.state==='guard'?8:24)*this.character.staminaRecovery);
+    if(this.state!=='guard')this.posture=Math.max(0,this.posture-recoveryDt*10);
     if(this.state==='attack'){
       const delta=motionProgress(this.time,this.attackIndex)-motionProgress(before,this.attackIndex);
       this.rootDelta.set(this.spec.move[0],0,this.spec.move[1]).multiplyScalar(delta*this.motionScale).applyAxisAngle(T.Object3D.DEFAULT_UP,this.root.rotation.y);
@@ -215,28 +218,28 @@ export class Fighter {
           const bladeAngle=Math.atan2(Math.sin(p.blade[0]-this.poseState.blade[0]),Math.cos(p.blade[0]-this.poseState.blade[0]));score+=.018*bladeAngle*bladeAngle+.04*(p.hips[1]-this.poseState.hips[1])**2;score+=ATTACKS[candidate].style===this.style?0:.025;if(score<best){best=score;next=candidate;}}}
         if(this.stamina>=ATTACKS[next].cost){this.combo++;this.beginAttack(next);}
       }
-      if(this.state==='attack'&&this.blockRecovery===0&&this.time>=attackDuration(this.attackIndex)){this.state='idle';this.forceStep=-1;this.time=0;this.queued=false;this.cooldown=.23;}
+      if(this.state==='attack'&&this.blockRecovery===0&&this.time>=attackDuration(this.attackIndex)){this.state='idle';this.forceStep=-1;this.time=0;this.queued=false;this.cooldown=Math.max(this.cooldown,.23);}
     }
     if(this.state==='dodge'&&this.time>.46){this.state='idle';this.time=0;this.dodgeCounter=.45;}
-    if(this.state==='stagger'&&this.time>this.staggerDuration){this.state='idle';this.time=0;this.guardBroken=false;}
+    if(this.state==='stagger'&&this.time>this.staggerDuration){if(this.guardBroken)this.stamina=Math.max(30,this.stamina);this.state='idle';this.time=0;this.guardBroken=false;}
     if(this.state==='bind'&&this.time>.24){this.state='idle';this.time=0;this.riposte=.25;}
     this.knockback.multiplyScalar(Math.exp(-dt*7));
   }
   react(direction:T.Vector3,strength:number,region='abdomen',broken=false){
     if(this.state==='dead')return;this.reactionDirection.copy(direction).applyAxisAngle(T.Object3D.DEFAULT_UP,-this.root.rotation.y);
-    this.entry=structuredClone(this.poseState);this.blockRecovery=0;this.evadeTime=0;
+    this.entry=structuredClone(this.poseState);this.blockRecovery=0;this.evadeTime=0;this.counterTarget=undefined;this.riposte=0;
     this.reaction=region;this.reactionStrength=strength;this.guardBroken=broken;this.staggerDuration=broken?1.1:strength>.85?.68:.38;
     this.state='stagger';this.forceStep=-1;this.time=0;this.queued=false;this.connected=true;
   }
   rebound(direction:T.Vector3){
     if(this.forceActive)this.queued=false;
-    this.forceStep=-1;this.connected=true;this.recoil=0;this.blockRecovery=this.blockDuration=this.spec.heavy?.26:.18;
+    this.forceStep=-1;this.connected=true;this.counterTarget=undefined;this.recoil=0;this.blockRecovery=this.blockDuration=this.spec.heavy?.26:.18;
     blendPose(this.blockEntry,this.poseState,this.poseState,0);this.reactionDirection.copy(direction).applyAxisAngle(T.Object3D.DEFAULT_UP,-this.root.rotation.y);
     this.time=this.spec.windup+this.spec.active;this.rootDelta.set(0,0,0);this.attackStep=2;
     for(const foot of this.feet)if(foot.swinging)foot.locomotion=true;
   }
   whiff(){this.forceStep=-1;this.connected=true;this.queued=false;}
-  bind(point:T.Vector3){this.bindPoint.copy(point);this.state='bind';this.forceStep=-1;this.blockRecovery=0;this.time=0;this.connected=true;this.queued=false;}
+  bind(point:T.Vector3){this.bindPoint.copy(point);this.state='bind';this.forceStep=-1;this.blockRecovery=0;this.counterTarget=undefined;this.time=0;this.connected=true;this.queued=false;}
   stagger(){this.react(this.v[0].set(-Math.sin(this.root.rotation.y),0,-Math.cos(this.root.rotation.y)),.55);}
   die(){this.state='dead';this.forceStep=-1;this.blockRecovery=0;this.time=0;this.queued=false;this.velocity.set(0,0,0);}
   reset(x:number,z:number,yaw:number){
@@ -244,7 +247,7 @@ export class Fighter {
     this.state='idle';this.time=0;this.hp=this.maxHp;this.stamina=100;this.hitTargets.clear();this.posture=0;this.velocity.set(0,0,0);this.knockback.set(0,0,0);this.rootDelta.set(0,0,0);
     this.force=100;this.forceRecovery=0;this.forceStep=-1;
     this.vertical=0;this.grounded=this.wasGrounded=true;this.landing=0;this.combo=0;this.attackIndex=0;this.queued=this.connected=this.terrainHit=false;this.attackSerial=0;this.cooldown=1.2;this.decision=0;this.guardTime=99;this.guardReleased=true;this.ai='Approach';this.flash=0;
-    this.riposte=this.dodgeCounter=this.recoil=this.charge=this.blockRecovery=this.evadeTime=0;this.evadeFrom=undefined;this.evadeSerial=-1;this.evadeNear=false;this.guardBroken=false;this.guardOverride=this.stanceOverride=-1;this.style=this.character.style;this.transition=1;this.elapsed=0;
+    this.riposte=this.dodgeCounter=this.recoil=this.charge=this.blockRecovery=this.pressureRecovery=this.evadeTime=0;this.counterTarget=undefined;this.evadeFrom=undefined;this.evadeSerial=-1;this.evadeNear=false;this.guardBroken=false;this.guardOverride=this.stanceOverride=-1;this.style=this.character.style;this.transition=1;this.elapsed=0;
     this.poseState=structuredClone(POSES.middle);this.entry=structuredClone(this.poseState);this.lastPosition.copy(this.pos);this.travelVelocity.set(0,0,0);this.nextFoot=1;this.wasWalking=false;this.footAttack=-1;this.attackStep=0;this.footsteps=0;
     for(const foot of this.feet){foot.initialized=false;foot.swinging=false;foot.progress=1;}
     this.pose(0);this.previous.a.copy(this.blade.a);this.previous.b.copy(this.blade.b);
@@ -307,7 +310,11 @@ export class Fighter {
         const forward=this.v[0].copy(this.travelVelocity).applyAxisAngle(T.Object3D.DEFAULT_UP,-this.root.rotation.y).z;
         blendPose(p,p,POSES.runGuard,T.MathUtils.clamp((forward-2)/3,0,1));
       }
-      if(this.state==='guard'){this.chooseGuard();blendPose(p,p,POSES[GUARDS[this.guardIndex]],1);this.aimGuard(p);}
+      if(this.state==='guard'){
+        this.chooseGuard();blendPose(p,p,POSES[GUARDS[this.guardIndex]],1);
+        const strain=T.MathUtils.clamp((this.posture-50)/50,0,1);p.center[1]-=.08*strain;p.chest[0]+=.12*strain;
+        this.aimGuard(p);
+      }
       if(this.evadeTime>0&&(this.state==='guard'||this.state==='idle')){
         const age=this.evadeDuration-this.evadeTime,weight=curve(age/.065,1)*(1-curve((age-this.evadeDuration+.18)/.18,1));
         blendPose(p,p,POSES[this.evadeSide>0?'slipL':'slipR'],weight);this.guardAim=false;

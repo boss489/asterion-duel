@@ -3,7 +3,7 @@ import {Vector3} from 'three';
 import {sweptContact} from './collision.ts';
 import type {Fighter} from './fighter.ts';
 
-export interface Impact {kind:'hit'|'block'|'clash'|'evade'|'wall'|'bind'|'deflect';point:Vector3;direction:Vector3;guardBroken?:boolean;heavy?:boolean;strength:number;region?:string}
+export interface Impact {kind:'hit'|'block'|'clash'|'evade'|'wall'|'bind'|'deflect';point:Vector3;direction:Vector3;guardBroken?:boolean;counter?:boolean;heavy?:boolean;strength:number;region?:string}
 const previous=new Vector3(),current=new Vector3(),delta=new Vector3(),sweepBall=new RAPIER.Ball(.03);
 export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.World):Impact|null {
   if(!attacker.enabled||!defender.enabled||defender.state==='dead'||attacker.hitTargets.has(defender))return null;
@@ -11,7 +11,7 @@ export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.Wor
   if(!attacker.active){
     // Wait for the entire strike to clear: a late blade contact must still hurt.
     if(evading&&attacker.state==='attack'&&!attacker.connected&&attacker.time>=attacker.spec.windup+attacker.spec.active&&defender.evadeNear){
-      attacker.whiff();defender.riposte=.75;defender.stamina=Math.min(100,defender.stamina+8);
+      attacker.whiff();defender.riposte=.75;defender.counterTarget=attacker;defender.stamina=Math.min(100,defender.stamina+8);
       return {kind:'evade',point:attacker.blade.b.clone(),direction:attacker.bladeVelocity.clone().normalize(),heavy:attacker.spec.heavy,strength:.25};
     }
     return null;
@@ -39,10 +39,11 @@ export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.Wor
       attacker.connected=true;defender.recoil=Math.min(1.3,strength);attacker.recoil=.9;
       if(guarded){
         defender.stamina=Math.max(0,defender.stamina-(heavy?24:12)*defender.character.guardCost);defender.posture=Math.min(100,defender.posture+(heavy?38:20)*defender.character.guardCost);
+        defender.pressureRecovery=1.2;
         const guardBroken=defender.stamina<=0||defender.posture>=100;
         defender.knockback.subVectors(defender.pos,attacker.pos).setY(0).normalize().multiplyScalar(heavy?3:1.2);
         attacker.rebound(direction.clone().negate());
-        if(guardBroken){defender.react(direction,1.2,'legs',true);defender.posture=0;}
+        if(guardBroken){defender.react(direction,1.2,'legs',true);defender.posture=0;attacker.queued=false;}
         return {kind:defender.guardIndex===7&&!guardBroken?'deflect':'block',point,direction,guardBroken,heavy,strength};
       }
       defender.connected=true;
@@ -63,13 +64,20 @@ export function resolveStrike(attacker:Fighter,defender:Fighter,world:RAPIER.Wor
       if(evading&&!defender.evadeNear&&sweptContact(attacker.previous,attacker.blade,body.previous,body.segment,body.radius+attacker.character.bladeWidth/2+.16))defender.evadeNear=true;
       continue;
     }
+    const counter=attack.id==='riposte'&&attacker.counterTarget===defender,punish=defender.guardBroken;
     attacker.hitTargets.add(defender);defender.hp=Math.max(0,defender.hp-attacker.damage);defender.flash=.14;
     defender.knockback.copy(direction).setY(0).normalize().multiplyScalar(heavy?3.6:1.7);
-    defender.posture=Math.min(100,defender.posture+(heavy?24:13));
+    defender.pressureRecovery=1.2;defender.posture=Math.min(100,defender.posture+(heavy?24:13)+(counter?35:0));
+    if(counter){attacker.posture=Math.max(0,attacker.posture-35);attacker.stamina=Math.min(100,attacker.stamina+attack.cost);attacker.pressureRecovery=0;attacker.counterTarget=undefined;}
+    if(punish){
+      defender.stamina=Math.max(30,defender.stamina);defender.posture=0;defender.pressureRecovery=0;
+      attacker.queued=false;attacker.cooldown=Math.max(1,attacker.cooldown);attacker.decision=.6;attacker.ai='Retreat';
+    }
+    const guardBroken=defender.posture>=100;if(guardBroken)defender.posture=0;
     const toward=new Vector3().subVectors(attacker.pos,defender.pos),back=toward.dot(new Vector3(Math.sin(defender.root.rotation.y),0,Math.cos(defender.root.rotation.y)))<0;
     const region=back?'back':body.region;
-    if(defender.hp===0)defender.die();else defender.react(direction,strength,region);
-    return {kind:'hit',point,direction,heavy,strength,region};
+    if(defender.hp===0)defender.die();else defender.react(direction,strength,region,guardBroken);
+    return {kind:'hit',point,direction,heavy,strength,region,counter,guardBroken};
   }
   return null;
 }

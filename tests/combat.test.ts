@@ -43,7 +43,7 @@ test('AI answers a held guard with a bounded three-strike chain',()=>{
     a.tick(1/120);b.tick(1/120);ai.update(a,b,1/120);a.pose(1/120);b.pose(1/120);
     if(resolveStrike(a,b,world)?.kind==='block')blocks++;
   }
-  assert.equal(blocks,3);assert.equal(a.attackSerial,3);assert.equal(a.combo,2);assert.equal(b.hp,100);world.free();
+  assert.equal(blocks,3);assert.equal(a.attackSerial,3);assert.equal(a.combo,2);assert.ok(a.spec.heavy);assert.equal(b.hp,100);world.free();
 });
 test('timed defence slips a real blade, rewards a near miss and leaves the attacker following through',()=>{
   const {a,b,world}=duel();a.attack();let evades=0,minGap=Infinity;const origin=b.pos.clone();
@@ -62,17 +62,37 @@ test('a real precision evade opens the compact riposte, which still needs blade 
     parried=resolveStrike(a,b,world)?.kind==='evade';
   }
   assert.ok(parried);assert.ok(b.riposte>0);assert.equal(b.hp,100);
+  assert.equal(b.counterTarget,a);b.posture=60;a.posture=65;b.pressureRecovery=a.pressureRecovery=10;
   assert.ok(b.attack());assert.equal(b.spec.id,'riposte');assert.equal(b.spec.thrust,false);assert.equal(b.riposte,0);
   let hits=0;
   for(let i=0;i<150;i++){
     a.tick(1/120);b.tick(1/120);b.pos.add(b.rootDelta);a.pose(1/120);b.pose(1/120);
-    if(resolveStrike(b,a,world)?.kind==='hit')hits++;
+    const impact=resolveStrike(b,a,world);
+    if(impact?.kind==='hit'){hits++;assert.equal(impact.counter,true);assert.equal(impact.guardBroken,true);assert.equal(b.posture,25);assert.equal(b.pressureRecovery,0);assert.equal(b.counterTarget,undefined);assert.ok(a.guardBroken);}
   }
   assert.equal(hits,1);assert.equal(a.hp,76);
   b.reset(0,1.65,Math.PI);b.riposte=.75;b.tick(.8);b.attack();assert.notEqual(b.spec.id,'riposte');
-  b.reset(0,8,Math.PI);b.riposte=.75;b.attack();a.reset(0,0,0);
+  b.reset(0,8,Math.PI);b.riposte=.75;b.counterTarget=a;b.posture=60;b.pressureRecovery=10;b.attack();a.reset(0,0,0);
   for(let i=0;i<150;i++){a.tick(1/120);b.tick(1/120);a.pose(1/120);b.pose(1/120);assert.equal(resolveStrike(b,a,world),null);}
-  assert.equal(a.hp,100);world.free();
+  assert.equal(a.hp,100);assert.equal(b.posture,60);b.reset(0,1.65,Math.PI);assert.equal(b.counterTarget,undefined);world.free();
+});
+test('the same riposte animation without an earned evade grants no posture refund',()=>{
+  const {a,b,world}=duel();b.posture=60;b.pressureRecovery=10;b.riposte=.25;b.attack();let hits=0;
+  for(let i=0;i<150;i++){a.tick(1/120);b.tick(1/120);b.pos.add(b.rootDelta);a.pose(1/120);b.pose(1/120);const impact=resolveStrike(b,a,world);if(impact?.kind==='hit'){hits++;assert.equal(impact.counter,false);}}
+  assert.equal(hits,1);assert.equal(b.posture,60);world.free();
+});
+test('a blocked counter or a hit on another opponent grants no posture refund',()=>{
+  for(const mode of ['blocked','other-target']){
+    const {a,b,world}=duel();
+    if(mode==='blocked'){a.guard(true);a.guardTime=1;a.pose(0);}
+    b.riposte=.75;b.counterTarget=mode==='blocked'?a:new Fighter(gltf,true,new Scene());b.posture=60;b.pressureRecovery=10;b.attack();
+    let contact=false;
+    for(let i=0;i<150;i++){
+      a.tick(1/120);b.tick(1/120);b.pos.add(b.rootDelta);b.pose(1/120);a.pose(1/120);
+      const impact=resolveStrike(b,a,world);if(impact){contact=true;assert.ok(!impact.counter);assert.equal(impact.kind,mode==='blocked'?'block':'hit');}
+    }
+    assert.ok(contact,mode);assert.equal(b.posture,60,mode);world.free();
+  }
 });
 test('precision defence never grants a counter for distant, early, exhausted or rear attacks',()=>{
   for(const mode of ['distant','early','exhausted','rear']){
@@ -136,4 +156,13 @@ test('blade collision cancels both equal attacks and creates a finite bind windo
   const {a,b,world}=duel();b.reset(0,1.9,Math.PI);a.beginAttack(0);b.beginAttack(4);let clash=false;
   for(let i=0;i<130;i++){a.tick(1/120);b.tick(1/120);a.pose(1/120);b.pose(1/120);const hit=resolveStrike(a,b,world)||resolveStrike(b,a,world);if(hit?.kind==='bind'){clash=true;assert.equal(a.active,false);assert.equal(b.active,false);}}
   assert.ok(clash);assert.notEqual(a.state,'bind');assert.notEqual(b.state,'bind');world.free();
+});
+
+test('a blocked strike delays recovery even after guard is released, and held guard retains posture pressure',()=>{
+  const {a,b,world}=duel();b.guard(true);b.guardTime=1;a.attack();let blocked=false;
+  for(let i=0;i<100&&!blocked;i++){a.tick(1/120);b.tick(1/120);a.pose(1/120);b.pose(1/120);blocked=resolveStrike(a,b,world)?.kind==='block';}
+  assert.ok(blocked);const stamina=b.stamina,posture=b.posture;b.guard(false);b.tick(.5);
+  assert.equal(b.stamina,stamina);assert.equal(b.posture,posture);
+  b.guard(true);b.tick(2);assert.equal(b.posture,posture);assert.ok(b.stamina>stamina);
+  b.guard(false);b.tick(1);assert.ok(b.posture<posture);b.reset(0,1.65,Math.PI);assert.equal(b.pressureRecovery,0);world.free();
 });

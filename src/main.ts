@@ -38,7 +38,7 @@ const ao=new SSAOPass(scene,camera,innerWidth,innerHeight,8);ao.kernelRadius=.35
 const bloom=new UnrealBloomPass(new T.Vector2(innerWidth,innerHeight),.25,.35,1.5);composer.addPass(bloom);composer.addPass(new OutputPass());
 const sound=new Sound(),keys=new Set<string>();let mouseGuard=false,mouseAttack=false,locked=true,playing=false,started=false,finished=false,aiEnabled=true;
 let yaw=0,pitch=.15,hitStop=0,shake=0,messageTime=0,damageFlash=0,accumulator=0,last=performance.now(),time=0,frames=0,frameSeconds=0,averageFps=0,slowTime=0;
-const FIXED=1/120,stats={hits:0,enemyHits:0,blocks:0,parries:0,clashes:0,wallHits:0,dodges:0,swings:0,steps:0,binds:0,deflects:0,forceUses:0};
+const FIXED=1/120,stats={hits:0,enemyHits:0,blocks:0,parries:0,counters:0,guardBreaks:0,clashes:0,wallHits:0,dodges:0,swings:0,steps:0,binds:0,deflects:0,forceUses:0};
 document.body.classList.add('menu');
 
 async function boot(){
@@ -151,6 +151,8 @@ async function boot(){
   function collision(attacker:Fighter,defender:Fighter){
     const impact=resolveStrike(attacker,defender,world);if(!impact)return;
     const {kind,point,direction}=impact;
+    if(impact.guardBroken)stats.guardBreaks++;
+    if(impact.counter)stats.counters++;
     if(kind==='evade'){stats.parries++;slowTime=.16;say('간 파 회 피');}
     if(kind==='bind'){stats.binds++;say('검 맞대기',.45);}
     if(kind==='deflect'){stats.deflects++;say('흘려내기',.45);}
@@ -159,7 +161,7 @@ async function boot(){
     if(kind==='wall')stats.wallHits++;
     if(kind==='hit'){
       if(attacker===player)stats.hits++;else{stats.enemyHits++;damageFlash=.45;}
-      say(attacker===player?(attacker.spec.id==='riposte'?'회 피 반 격':impact.heavy?'연 격 적 중':'검 격 적 중'):'피 격',.65);
+      say(attacker===player?(impact.counter?'반격 · 균형 회복':impact.guardBroken?'상대 균형 붕괴':impact.heavy?'연 격 적 중':'검 격 적 중'):'피 격',.65);
     }
     if(kind!=='evade')effects.burst(point,kind==='block'||kind==='bind'||kind==='deflect'?'clash':kind,direction);
     sound.play(kind==='evade'?'dodge':kind==='wall'||kind==='block'||kind==='bind'||kind==='deflect'?'clash':kind,point,impact.strength);
@@ -213,17 +215,23 @@ async function boot(){
   }
   function hud(){
     $('hp').style.width=player.hp/player.maxHp*100+'%';$('hp-text').textContent=player.hp+' / '+player.maxHp;$('style-name').textContent=player.style;$('stamina').style.width=player.stamina+'%';$('enemy-hp').style.width=target.hp/target.maxHp*100+'%';$('enemy-posture').style.width=target.posture+'%';
+    const pressure=player.guardBroken?100:Math.round(player.posture),danger=pressure>=70;
+    $('balance').style.width=pressure+'%';$('balance-meter').setAttribute('aria-valuenow',String(pressure));
+    $('balance-status').textContent=player.guardBroken?'붕괴 · 빈틈':danger?'위험 · 회피 후 반격':pressure>0?'방어를 풀면 회복':'안정';
+    $('balance-panel').classList.toggle('danger',danger);
     $('pilot-name').textContent=player.character.name;$('enemy-name').textContent=target.character.name+' · '+target.character.weapon;
     $('enemy-count').textContent='남은 적 '+livingEnemies().length+' / '+enemies.filter(f=>f.enabled).length;
-    enemies.forEach((f,i)=>{const item=threats[i];item.hidden=!f.enabled;item.classList.toggle('target',f===target);item.classList.toggle('defeated',f.state==='dead');item.querySelector('span')!.textContent=f.character.name;item.querySelector('small')!.textContent=f.state==='dead'?'제압':Math.ceil(player.pos.distanceTo(f.pos))+' m'+(f===target?' · 고정':'');item.querySelector('i')!.style.width=f.hp/f.maxHp*100+'%';});
+    enemies.forEach((f,i)=>{const item=threats[i],heavy=f.state==='attack'&&f.spec.heavy&&f.time<f.spec.windup;item.hidden=!f.enabled;item.classList.toggle('target',f===target);item.classList.toggle('defeated',f.state==='dead');item.classList.toggle('danger',heavy);item.querySelector('span')!.textContent=f.character.name;item.querySelector('small')!.textContent=f.state==='dead'?'제압':heavy?'강공격 준비':Math.ceil(player.pos.distanceTo(f.pos))+' m'+(f===target?' · 고정':'');item.querySelector('i')!.style.width=f.hp/f.maxHp*100+'%';});
     $('force').style.width=player.force+'%';$('force-text').textContent=String(Math.floor(player.force));
     $('force-meter').setAttribute('aria-valuenow',String(Math.floor(player.force)));
     $('force-status').textContent=player.forceActive?'연참 '+(player.combo+1)+'/3':player.force>=100?'충만':player.forceRecovery>0?'회복 대기':'회복 중';
     $('force-panel').classList.toggle('force-low',player.force<FORCE_COST);$('force-panel').classList.toggle('force-active',player.forceActive);
-    const labels:Record<string,string>={Approach:'접근',Strafe:'측면 이동',Attack:'공격',Block:'방어',Parry:'받아치기',Dodge:'회피',Retreat:'거리 확보',Stagger:'균형 붕괴',Feint:'견제',Riposte:'반격'};
-    $('enemy-state').textContent=target.state==='dead'?'제압':target.state==='attack'?(target.time<target.spec.windup?'공격 준비':'검격'):labels[target.ai]||'대치';
+    const labels:Record<string,string>={Approach:'접근',Strafe:'측면 이동',Attack:'공격',Block:'방어',Parry:'받아치기',Dodge:'회피',Retreat:'거리 확보',Stagger:'흐트러짐',Feint:'견제',Riposte:'반격',Punish:'빈틈 추격'};
+    const heavy=target.state==='attack'&&target.spec.heavy&&target.time<target.spec.windup;
+    $('enemy-state').textContent=target.state==='dead'?'제압':target.guardBroken?'균형 붕괴':heavy?'강공격 준비 · 회피 / 거리 확보':target.state==='attack'?(target.time<target.spec.windup?'공격 준비':'검격'):labels[target.ai]||'대치';
     $('message').style.opacity=messageTime>0?'1':'0';$('hurt').style.opacity=String(damageFlash);
     const marker=$('lock-marker');marker.style.display=locked&&playing&&target.hp>0?'block':'none';
+    marker.classList.toggle('danger',heavy);
     const p=target.pos.clone().add(new T.Vector3(0,2.15,0)).project(camera);marker.style.left=(p.x*.5+.5)*innerWidth+'px';marker.style.top=(-p.y*.5+.5)*innerHeight+'px';if(p.z>1)marker.style.display='none';
   }
   function frame(now:number){
